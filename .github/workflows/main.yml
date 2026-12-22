@@ -19,9 +19,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Decode release keystore
+      - name: Decode release keystore & create key.properties
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYALIAS: ${{ secrets.ANDROID_KEYALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing or empty"
@@ -30,22 +33,18 @@ jobs:
           mkdir -p app
           echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/release-key.jks
           cp app/release-key.jks android-release.jks
-          ls -lh app/release-key.jks
+
+          cat <<EOF > key.properties
+          storeFile=release-key.jks
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEYALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
 
       - name: Build Debug and Release APKs
-        env:
-          ORG_GRADLE_PROJECT_storePassword: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ORG_GRADLE_PROJECT_keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ORG_GRADLE_PROJECT_keyAlias: ${{ secrets.ANDROID_KEYALIAS }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEYALIAS: ${{ secrets.ANDROID_KEYALIAS }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
-            -Pandroid.injected.signing.key.alias="${ANDROID_KEYALIAS}" \
-            -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
+          ./gradlew assembleDebug assembleRelease --no-daemon
 
       - name: Sign & verify release APK (if keystore present)
         env:
