@@ -55,19 +55,21 @@ jobs:
           APK=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*aligned*" ! -name "*signed*" | head -n 1)
           if [ -n "$APK" ] && [ -f android-release.jks ]; then
             BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-            "$BUILD_TOOLS/zipalign" -f -p 4 "$APK" "${APK%.apk}-aligned.apk"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$APK" /tmp/release-aligned.apk
             "$BUILD_TOOLS/apksigner" sign --ks android-release.jks \
               --ks-key-alias "$ANDROID_KEY_ALIAS" \
               --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
               --key-pass "env:ANDROID_KEY_PASSWORD" \
-              --out app/build/outputs/apk/release/anikuroi-release-signed.apk \
-              "${APK%.apk}-aligned.apk"
-            "$BUILD_TOOLS/apksigner" verify --print-certs app/build/outputs/apk/release/anikuroi-release-signed.apk
+              --out /tmp/anikuroi.apk \
+              /tmp/release-aligned.apk
+            "$BUILD_TOOLS/apksigner" verify --print-certs /tmp/anikuroi.apk
+            mkdir -p release-artifact
+            cp /tmp/anikuroi.apk release-artifact/anikuroi.apk
           fi
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
           name: anikuroi-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: release-artifact/anikuroi.apk
           retention-days: 14
