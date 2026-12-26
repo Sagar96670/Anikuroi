@@ -241,7 +241,7 @@ CineVault is an independent client and is **not affiliated with, endorsed by, or
 
 ## Credits
 
-Special thanks to [@solo12345689](https://github.com/solo12345689) for providing the AnyFilm streaming provider.
+Special thanks to [@solo12345689](https://github.com/solo12345689) / [AnyFilm](https://github.com/solo12345689/AnyFilm) for the streaming provider.
 
 ---
 
