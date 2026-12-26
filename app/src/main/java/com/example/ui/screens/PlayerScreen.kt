@@ -627,6 +627,62 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         streamRetryCount = 0
     }
 
+    // Forward scrubs and seek gestures must pass every unshown scheduled marker first.
+    fun seekAcrossAdBreaks(
+        targetMs: Long,
+        afterSeek: (() -> Unit)? = null,
+        resumeAfterSequence: Boolean? = null
+    ) {
+        val safeTargetMs = targetMs.coerceAtLeast(0L)
+        val fromMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val pendingMarkers = adBreakPositionsMs.filter { marker ->
+            marker >= fromMs && marker <= safeTargetMs && marker !in shownAdBreaks
+        }
+        if (pendingMarkers.isEmpty()) {
+            exoPlayer.seekTo(safeTargetMs)
+            currentProgressMs = safeTargetMs
+            afterSeek?.invoke()
+            return
+        }
+
+        val shouldResumeAfterSequence = resumeAfterSequence ?: (exoPlayer.playWhenReady || viewModel.isPlaying)
+        isAdBreakSequenceActive = true
+        exoPlayer.pause()
+        viewModel.isPlaying = false
+
+        fun showNextMarker(index: Int) {
+            if (index >= pendingMarkers.size) {
+                exoPlayer.seekTo(safeTargetMs)
+                currentProgressMs = safeTargetMs
+                isAdBreakSequenceActive = false
+                if (shouldResumeAfterSequence) {
+                    exoPlayer.play()
+                    viewModel.isPlaying = true
+                }
+                afterSeek?.invoke()
+                return
+            }
+            val markerMs = pendingMarkers[index]
+            if (!shownAdBreaks.contains(markerMs)) shownAdBreaks.add(markerMs)
+            currentProgressMs = markerMs
+            exoPlayer.seekTo(markerMs)
+            val activity = context as? android.app.Activity
+            if (activity == null) {
+                showNextMarker(index + 1)
+            } else {
+                UnityAdsController.showInterstitial(
+                    activity = activity,
+                    onAdStarted = {
+                        exoPlayer.pause()
+                        viewModel.isPlaying = false
+                    },
+                    onFinished = { showNextMarker(index + 1) }
+                )
+            }
+        }
+        showNextMarker(0)
+    }
+
     // Sync native playlist next/prev buttons transitions with ViewModel selections & W2G Live Sync
     DisposableEffect(exoPlayer, adSessionKey) {
         val listener = object : androidx.media3.common.Player.Listener {
@@ -6703,5 +6759,64 @@ fun W2GPartyPlayerBottomView(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UnityBannerAdSlot() {
+    val context = LocalContext.current
+    var sdkReady by remember { mutableStateOf(UnityAds.isInitialized) }
+
+    LaunchedEffect(Unit) {
+        UnityAdsController.initialize(context.applicationContext)
+        val deadline = System.currentTimeMillis() + AniKuroiAdConfig.LOAD_TIMEOUT_MS
+        while (!UnityAds.isInitialized && System.currentTimeMillis() < deadline) {
+            delay(250L)
+        }
+        sdkReady = UnityAds.isInitialized
+    }
+
+    if (sdkReady) {
+        AndroidView(
+            factory = { viewContext ->
+                BannerView(
+                    viewContext,
+                    AniKuroiAdConfig.BANNER_PLACEMENT_ID,
+                    UnityBannerSize(320, 50)
+                ).apply {
+                    setListener(object : BannerView.IListener {
+                        override fun onBannerLoaded(bannerAdView: BannerView) {
+                            android.util.Log.d("AniKuroiUnityAds", "Banner loaded")
+                        }
+
+                        override fun onBannerFailedToLoad(
+                            bannerAdView: BannerView,
+                            errorInfo: com.unity3d.services.banners.BannerErrorInfo
+                        ) {
+                            android.util.Log.w(
+                                "AniKuroiUnityAds",
+                                "Banner failed to load: ${errorInfo.errorCode} ${errorInfo.errorMessage}"
+                            )
+                        }
+
+                        override fun onBannerShown(bannerAdView: BannerView) {
+                            android.util.Log.d("AniKuroiUnityAds", "Banner shown")
+                        }
+
+                        override fun onBannerClick(bannerAdView: BannerView) {
+                            android.util.Log.d("AniKuroiUnityAds", "Banner clicked")
+                        }
+
+                        override fun onBannerLeftApplication(bannerAdView: BannerView) {
+                            android.util.Log.d("AniKuroiUnityAds", "Banner opened external destination")
+                        }
+                    })
+                    load()
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+        )
     }
 }
