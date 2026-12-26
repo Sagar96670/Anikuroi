@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Anikuroi</string>
+    <string name="app_name">AniKuroi</string>
     <string name="facebook_app_id" translatable="false">0</string>
     <string name="facebook_client_token" translatable="false">0</string>
 </resources>
