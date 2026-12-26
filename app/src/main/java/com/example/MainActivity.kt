@@ -92,17 +92,6 @@ class MainActivity : AppCompatActivity() {
         runCatching { enableEdgeToEdge() }
             .onFailure { Log.w(TAG, "Edge-to-edge setup unavailable", it) }
 
-        // Authentication SDK setup is optional and must never block the home screen.
-        runCatching { configureAuthentication() }
-            .onFailure {
-                Log.e(TAG, "Authentication initialization failed; continuing without sign-in", it)
-                firebaseAuth = null
-                googleSignInClient = null
-                isFacebookLoginConfigured = false
-                authStatusText = "Sign-in is temporarily unavailable. You can continue as a guest."
-            }
-        isSocialUserSignedIn = runCatching { firebaseAuth?.currentUser != null }.getOrDefault(false)
-
         // A previous process crash is shown before starting network services or the ViewModel.
         CrashReporter.pendingReport(this)?.let { report ->
             setContent {
@@ -118,6 +107,18 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+
+        // Only initialize optional authentication SDKs after the saved-crash screen
+        // has had a chance to appear. SDK/configuration failures remain non-fatal.
+        runCatching { configureAuthentication() }
+            .onFailure {
+                Log.e(TAG, "Authentication initialization failed; continuing without sign-in", it)
+                firebaseAuth = null
+                googleSignInClient = null
+                isFacebookLoginConfigured = false
+                authStatusText = "Sign-in is temporarily unavailable. You can continue as a guest."
+            }
+        isSocialUserSignedIn = runCatching { firebaseAuth?.currentUser != null }.getOrDefault(false)
 
         // Preserve the upstream startup dependency order: DNS, the local proxy,
         // Cast, and Coil must be ready before MovieViewModel starts its initial
