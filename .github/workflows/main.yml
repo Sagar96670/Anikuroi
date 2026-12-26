@@ -5,12 +5,16 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 1
 
       - name: Set up JDK 17
@@ -19,26 +23,33 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Decode release keystore & create key.properties
+      - name: Decode release keystore and create key.properties
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEYALIAS: ${{ secrets.ANDROID_KEYALIAS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing or empty"
-            exit 1
-          fi
-          mkdir -p app
-          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/release-key.jks
-          cp app/release-key.jks android-release.jks
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "ERROR: required signing secret $name is missing or empty"
+              exit 1
+            fi
+          done
 
-          cat <<EOF > key.properties
+          mkdir -p app
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/release-key.jks
+          test -s app/release-key.jks
+
+          keytool -list -keystore app/release-key.jks \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS" >/dev/null
+
+          cat > key.properties <<EOF
           storeFile=release-key.jks
-          storePassword=${ANDROID_KEYSTORE_PASSWORD}
-          keyAlias=${ANDROID_KEYALIAS}
-          keyPassword=${ANDROID_KEY_PASSWORD}
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
           EOF
 
       - name: Build Debug and Release APKs
@@ -46,30 +57,25 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease --no-daemon
 
-      - name: Sign & verify release APK (if keystore present)
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEYALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Verify signed release APK and prepare artifact
         run: |
-          APK=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*aligned*" ! -name "*signed*" | head -n 1)
-          if [ -n "$APK" ] && [ -f android-release.jks ]; then
-            BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-            "$BUILD_TOOLS/zipalign" -f -p 4 "$APK" /tmp/release-aligned.apk
-            "$BUILD_TOOLS/apksigner" sign --ks android-release.jks \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
-              --key-pass "env:ANDROID_KEY_PASSWORD" \
-              --out /tmp/Anikuroi.apk \
-              /tmp/release-aligned.apk
-            "$BUILD_TOOLS/apksigner" verify --print-certs /tmp/Anikuroi.apk
-            mkdir -p release-artifact
-            cp /tmp/Anikuroi.apk release-artifact/Anikuroi.apk
+          APK=$(find app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK" ] || [ ! -s "$APK" ]; then
+            echo "ERROR: Gradle did not produce a release APK"
+            exit 1
           fi
+
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+
+          mkdir -p release-artifact
+          cp "$APK" release-artifact/Anikuroi.apk
+          test -s release-artifact/Anikuroi.apk
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
           name: anikuroi-release-apk
           path: release-artifact/Anikuroi.apk
+          if-no-files-found: error
           retention-days: 14
