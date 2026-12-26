@@ -68,6 +68,9 @@ Copyright complaints concerning Live TV integrations may be submitted through [G
 - **Search** — instant search with suggestions across the whole catalog
 - **Details** — posters, ratings, cast, seasons and episode lists
 - **Streaming** — ExoPlayer (Media3) playback with HLS/DASH, subtitle support and quality selection
+- **YouTube Music** — music search, playback and smart recommendations
+- **Radio** — online radio streaming
+- **Podcasts** — podcast discovery and listening
 - **Offline downloads** — save titles to `Movies/CineVault` and play them later in the built-in player
 - **Watchlist, favourites and history** — stored locally with Room
 - **Library** — Continue Watching, watchlist, history and recent searches in one place
