@@ -64,17 +64,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var notificationsRecommendationsEnabled by mutableStateOf(prefs.notificationsRecommendationsEnabled)
         private set
 
-    // 12-Hour Premium Provider Unlock (AniFam, Castle & MX Player)
-    var remoteAdsEnabled by mutableStateOf(true)
-        private set
-
-    var isPremiumUnlocked by mutableStateOf(prefs.isPremiumUnlocked())
-        private set
-
-    var lastSupportAdClickTime by mutableStateOf(0L)
-    var showSupportDialog by mutableStateOf(false)
-    var pendingProviderSwitch by mutableStateOf<String?>(null)
-
     // In-App Update State
     var availableUpdateInfo by mutableStateOf<AppUpdateInfo?>(null)
     var isCheckingUpdate by mutableStateOf(false)
@@ -96,73 +85,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setRecommendationNotificationsEnabled(enabled: Boolean) {
         prefs.notificationsRecommendationsEnabled = enabled
         notificationsRecommendationsEnabled = enabled
-    }
-
-    fun refreshPremiumUnlockStatus(): Boolean {
-        if (!remoteAdsEnabled) {
-            isPremiumUnlocked = true
-            return true
-        }
-        val status = prefs.isPremiumUnlocked()
-        isPremiumUnlocked = status
-        return status
-    }
-
-    fun fetchRemoteAdConfig() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val gatewayUrl = SecurityGuard.decrypt(
-                    "MikgPzVDX0QDC2VxZ21VHk1MULqhqO6anIyKjvL8pvTVz9/K1Cp+LyczU0gFBGEua2N9WV9FTYSk4fk="
-                )
-                val configUrl = Uri.parse(gatewayUrl).buildUpon().clearQuery().build().toString()
-                val client = OkHttpClient.Builder()
-                    .connectTimeout(8, TimeUnit.SECONDS)
-                    .readTimeout(8, TimeUnit.SECONDS)
-                    .build()
-                val req = Request.Builder()
-                    .url(configUrl)
-                    .header("Cache-Control", "no-cache")
-                    .build()
-                val body = client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.string() else null
-                } ?: return@launch
-                val enabled = JSONObject(body).optBoolean("adsEnabled", true)
-                withContext(Dispatchers.Main) {
-                    remoteAdsEnabled = enabled
-                    refreshPremiumUnlockStatus()
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
-    fun getRemainingUnlockTimeFormatted(): String = prefs.getRemainingUnlockTimeFormatted()
-
-    fun launchSupportAd(context: Context) {
-        lastSupportAdClickTime = System.currentTimeMillis()
-        try {
-            val gatewayUrl = SecurityGuard.decrypt(
-                "MikgPzVDX0QDC2VxZ21VHk1MULqhqO6anIyKjvL8pvTVz9/K1Cp+LyczU0gFBGEua2N9WV9FTYSk4fk="
-            )
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(gatewayUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            android.util.Log.e("SettingsViewModel", "Failed to launch external browser for support ad", e)
-        }
-    }
-
-    fun verifySupportAd(requiredSeconds: Int = 13): Pair<Boolean, Long> {
-        if (lastSupportAdClickTime <= 0L) return Pair(false, 0L)
-        val elapsedSeconds = (System.currentTimeMillis() - lastSupportAdClickTime) / 1000L
-        return if (elapsedSeconds >= requiredSeconds) {
-            prefs.unlockPremium()
-            isPremiumUnlocked = true
-            lastSupportAdClickTime = 0L
-            Pair(true, elapsedSeconds)
-        } else {
-            Pair(false, elapsedSeconds)
-        }
     }
 
     fun checkLockoutStatus() {
