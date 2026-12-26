@@ -1,5 +1,37 @@
 # CineVault CHANGELOG
 
+## 6.1 (versionCode 22)
+
+### Movies
+- Added Castle 1080p quality support.
+- Improved MovieBox playback reliability.
+
+### YouTube Music
+- Improved search with live results, remixes and a YouTube-first option.
+- Improved playback stability with direct Opus/AAC and HLS fallback.
+- Search results now lead to relevant Up Next radio songs.
+- Improved personalized music recommendations and signed-in mixes.
+- Improved liked songs synchronization.
+- Added optional YouTube Music sign-in.
+- Added Smart Download for liked songs.
+- Updated Music Settings, source logos and scrollable update notes.
+
+## 6.0
+
+### CineMusic
+- Introduced CineMusic with JioSaavn and YouTube Music.
+- Added music downloads, lyrics and Auto Queue.
+- Added 6-band Equalizer, Extra Bass and Surround.
+- Added Crossfade, Sleep Timer and Karaoke.
+
+### Radio & Podcasts
+- Introduced Live Radio.
+- Added Podcasts with download support.
+
+### UI & Settings
+- Refined the Liquid Glass interface.
+- Separated Movie and Music settings for easier navigation.
+
 ## 5.1 (versionCode 17)
 
 ### New startup intro
