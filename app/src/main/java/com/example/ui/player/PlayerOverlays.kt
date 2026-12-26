@@ -59,7 +59,6 @@ import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
-import com.example.ui.components.SupportUnlockDialog
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
 import kotlinx.coroutines.isActive
@@ -292,7 +291,8 @@ fun VideoProgressBar(
     modifier: Modifier = Modifier,
     activeColor: Color = Color(0xFFE50914),
     inactiveColor: Color = Color.White.copy(alpha = 0.35f),
-    thumbColor: Color = Color(0xFFE50914)
+    thumbColor: Color = Color(0xFFE50914),
+    adBreakPositionsMs: List<Long> = emptyList()
 ) {
     val totalMs = maxOf(1L, durationMs)
     var isDragging by remember { mutableStateOf(false) }
@@ -376,12 +376,39 @@ fun VideoProgressBar(
                 )
             }
 
-            // Single clean circular thumb dot
+            // Single clean circular thumb dot.
             if (enabled) {
                 drawCircle(
                     color = thumbColor,
                     radius = thumbRadius,
                     center = Offset(activeWidth.coerceIn(0f, size.width), centerY)
+                )
+            }
+
+            // Draw scheduled ad-break cues last so neither track nor progress thumb can cover them.
+            // A dark outer halo keeps the amber markers legible on both active and inactive track.
+            // Position only against ExoPlayer's actual duration and ignore any
+            // marker outside that real seekable timeline.
+            adBreakPositionsMs
+                .filter { markerMs -> durationMs > 0L && markerMs > 0L && markerMs < durationMs }
+                .forEach { markerMs ->
+                val markerFraction = (markerMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                val markerX = size.width * markerFraction
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.95f),
+                    radius = 5.dp.toPx(),
+                    center = Offset(markerX, centerY)
+                )
+                drawCircle(
+                    color = Color(0xFFFFC857),
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(markerX, centerY)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.9f),
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(markerX, centerY),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
                 )
             }
         }
