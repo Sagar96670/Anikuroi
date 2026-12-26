@@ -26,7 +26,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 import androidx.compose.ui.window.DialogProperties
@@ -35,6 +34,7 @@ import com.example.R
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
 import android.widget.Toast
+import com.example.ui.components.safePainterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +117,7 @@ fun SettingsScreen(
                     },
                     text = {
                         Image(
-                            painter = painterResource(id = R.drawable.img_mx_cat_1),
+                            painter = safePainterResource(id = R.drawable.img_mx_cat_1),
                             contentDescription = "Not Supported",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -253,7 +253,7 @@ fun SettingsScreen(
                                 )
                             } else {
                                 Image(
-                                    painter = painterResource(id = R.drawable.ic_default_avatar),
+                                    painter = safePainterResource(id = R.drawable.ic_default_avatar),
                                     contentDescription = "Default Avatar",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -538,7 +538,7 @@ fun SettingsScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Image(
-                                    painter = painterResource(
+                                    painter = safePainterResource(
                                         id = when {
                                             viewModel.isMusic -> R.drawable.ic_provider_music
                                             viewModel.isMxPlayer -> R.drawable.ic_ott_mxplayer
@@ -1800,7 +1800,7 @@ fun SettingsScreen(
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Image(
-                                                painter = painterResource(id = prov.third),
+                                                painter = safePainterResource(id = prov.third),
                                                 contentDescription = prov.second,
                                                 modifier = Modifier
                                                     .size(36.dp)

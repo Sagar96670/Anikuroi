@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +50,7 @@ import com.example.data.preferences.PreferencesManager
 import com.example.music.MusicPlayerController
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.MusicViewModel
+import com.example.ui.components.safePainterResource
 
 @Composable
 fun MusicRootShell(
@@ -480,7 +480,7 @@ fun MusicRootShell(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Image(
-                                        painter = painterResource(id = prov.third),
+                                        painter = safePainterResource(id = prov.third),
                                         contentDescription = prov.second,
                                         modifier = Modifier
                                             .size(34.dp)
@@ -544,7 +544,7 @@ private fun MusicHomeTab(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_provider_music),
+                        painter = safePainterResource(id = R.drawable.ic_provider_music),
                         contentDescription = "Music",
                         modifier = Modifier
                             .size(34.dp)
@@ -591,7 +591,7 @@ private fun MusicHomeTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
-                            painter = painterResource(id = iconRes),
+                            painter = safePainterResource(id = iconRes),
                             contentDescription = label,
                             modifier = Modifier
                                 .size(24.dp)
@@ -1020,7 +1020,7 @@ private fun MusicSearchTab(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Image(
-                                    painter = painterResource(id = iconRes),
+                                    painter = safePainterResource(id = iconRes),
                                     contentDescription = src.displayName,
                                     modifier = Modifier
                                         .size(22.dp)

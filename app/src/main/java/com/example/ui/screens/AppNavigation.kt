@@ -40,7 +40,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -91,6 +90,7 @@ import kotlin.math.roundToInt
 
 
 import com.example.ui.player.*
+import com.example.ui.components.safePainterResource
 
 @Composable
 fun SplashScreen(
@@ -158,7 +158,7 @@ fun SplashScreen(
         ) {
             // Standalone App Logo sitting cleanly on dark background
             androidx.compose.foundation.Image(
-                painter = painterResource(id = R.mipmap.ic_launcher),
+                painter = safePainterResource(id = R.drawable.ic_launcher),
                 contentDescription = "AniKuroi Logo",
                 modifier = Modifier.size(110.dp)
             )
@@ -450,7 +450,7 @@ fun TelegramJoinDialog(
             ) {
                 // App Logo sitting cleanly on dark background
                 Image(
-                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    painter = safePainterResource(id = R.drawable.ic_launcher),
                     contentDescription = "AniKuroi Logo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(76.dp)
@@ -573,7 +573,7 @@ fun ForceUpdateFullScreen(
         ) {
             // Standalone App Logo sitting cleanly on dark background
             Image(
-                painter = painterResource(id = R.mipmap.ic_launcher),
+                painter = safePainterResource(id = R.drawable.ic_launcher),
                 contentDescription = "AniKuroi",
                 modifier = Modifier.size(100.dp)
             )

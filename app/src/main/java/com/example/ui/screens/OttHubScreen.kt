@@ -35,7 +35,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +52,7 @@ import com.example.ui.viewmodel.MovieViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import com.example.ui.components.safePainterResource
 
 @Composable
 fun OttHubScreen(
@@ -273,7 +273,7 @@ fun OttHubScreen(
                             )
                         }
                         Image(
-                            painter = painterResource(id = platform.iconRes),
+                            painter = safePainterResource(id = platform.iconRes),
                             contentDescription = platform.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -323,7 +323,7 @@ fun OttHubScreen(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Image(
-                        painter = painterResource(id = platform.iconRes),
+                        painter = safePainterResource(id = platform.iconRes),
                         contentDescription = platform.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
@@ -418,7 +418,7 @@ fun OttHubScreen(
                                     )
                                 }
                                 Image(
-                                    painter = painterResource(id = platform.iconRes),
+                                    painter = safePainterResource(id = platform.iconRes),
                                     contentDescription = platform.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -784,7 +784,7 @@ fun OttSearchContent(
             }
             Spacer(modifier = Modifier.width(4.dp))
             Image(
-                painter = painterResource(id = platform.iconRes),
+                painter = safePainterResource(id = platform.iconRes),
                 contentDescription = platform.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

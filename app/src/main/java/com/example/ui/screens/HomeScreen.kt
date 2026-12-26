@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
 import com.example.data.network.OttPlatform
 import com.example.data.network.TmdbOttService
 import com.example.data.model.CategorySection
@@ -54,6 +53,7 @@ import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.ui.components.safePainterResource
 
 @Composable
 fun HomeScreen(viewModel: MovieViewModel) {
@@ -618,7 +618,7 @@ fun OttPlatformRow(
                         .clip(RoundedCornerShape(14.dp))
                 ) {
                     Image(
-                        painter = painterResource(id = platform.iconRes),
+                        painter = safePainterResource(id = platform.iconRes),
                         contentDescription = platform.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
