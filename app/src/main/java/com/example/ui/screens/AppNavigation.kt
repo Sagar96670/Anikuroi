@@ -59,7 +59,6 @@ import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
-import com.example.ui.components.SupportUnlockDialog
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
 import kotlinx.coroutines.isActive
@@ -159,8 +158,8 @@ fun SplashScreen(
         ) {
             // Standalone App Logo sitting cleanly on dark background
             androidx.compose.foundation.Image(
-                painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "AnyFilm Logo",
+                painter = painterResource(id = R.mipmap.ic_launcher),
+                contentDescription = "AniKuroi Logo",
                 modifier = Modifier.size(110.dp)
             )
 
@@ -169,9 +168,9 @@ fun SplashScreen(
             // Cinematic App Title
             Text(
                 text = buildAnnotatedString {
-                    append("ANY")
+                    append("ANI")
                     withStyle(SpanStyle(color = Color(0xFFFF2A6D))) {
-                        append("FILM")
+                        append("KUROI")
                     }
                 },
                 fontSize = 24.sp,
@@ -204,7 +203,17 @@ fun SplashScreen(
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
-fun MovieBoxApp(viewModel: MovieViewModel) {
+fun MovieBoxApp(
+    viewModel: MovieViewModel,
+    isSocialUserSignedIn: Boolean,
+    isGuestSession: Boolean,
+    socialAuthMessage: String,
+    isSocialAuthLoading: Boolean,
+    authStatusText: String,
+    onGoogleSignIn: () -> Unit,
+    onFacebookSignIn: () -> Unit,
+    onContinueAsGuest: () -> Unit
+) {
     val trending by viewModel.trendingMovies.collectAsState()
     val categoryMovies by viewModel.categoryMovies.collectAsState()
     val isContentReady = remember(trending, categoryMovies, viewModel.isDashboardLoading) {
@@ -217,21 +226,34 @@ fun MovieBoxApp(viewModel: MovieViewModel) {
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        AnimatedContent(
-            targetState = showSplash,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(400)) with
-                fadeOut(animationSpec = tween(400))
-            },
-            label = "splash_to_main_transition"
-        ) { isSplashVisible ->
-            if (isSplashVisible) {
-                SplashScreen(
-                    isReady = isContentReady,
-                    onFinish = { showSplash = false }
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (!isSocialUserSignedIn && !isGuestSession) {
+                LoginGateScreen(
+                    message = socialAuthMessage,
+                    isLoading = isSocialAuthLoading,
+                    authStatusText = authStatusText,
+                    onGoogleSignIn = onGoogleSignIn,
+                    onFacebookSignIn = onFacebookSignIn,
+                    onContinueAsGuest = onContinueAsGuest
                 )
             } else {
-                MainContent(viewModel)
+                AnimatedContent(
+                    targetState = showSplash,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(400)) with
+                        fadeOut(animationSpec = tween(400))
+                    },
+                    label = "splash_to_main_transition"
+                ) { isSplashVisible ->
+                    if (isSplashVisible) {
+                        SplashScreen(
+                            isReady = isContentReady,
+                            onFinish = { showSplash = false }
+                        )
+                    } else {
+                        MainContent(viewModel)
+                    }
+                }
             }
         }
     }
@@ -399,7 +421,7 @@ fun LockoutScreen(viewModel: MovieViewModel) {
 @Composable
 fun TelegramJoinDialog(
     onDismiss: () -> Unit,
-    telegramUrl: String = "https://t.me/AnyFilmOfficial"
+    telegramUrl: String = "https://t.me/AnimeVerse_Hindi_HD"
 ) {
     val context = LocalContext.current
 
@@ -428,8 +450,8 @@ fun TelegramJoinDialog(
             ) {
                 // App Logo sitting cleanly on dark background
                 Image(
-                    painter = painterResource(id = R.drawable.ic_popup_logo),
-                    contentDescription = "AnyFilm Logo",
+                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    contentDescription = "AniKuroi Logo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(76.dp)
                 )
@@ -439,9 +461,9 @@ fun TelegramJoinDialog(
                 // Title
                 Text(
                     text = buildAnnotatedString {
-                        append("Join the Any")
+                        append("Join the Ani")
                         withStyle(SpanStyle(color = Color(0xFFFF2A6D))) {
-                            append("Film")
+                            append("Kuroi")
                         }
                         append(" Family")
                     },
@@ -551,8 +573,8 @@ fun ForceUpdateFullScreen(
         ) {
             // Standalone App Logo sitting cleanly on dark background
             Image(
-                painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "AnyFilm",
+                painter = painterResource(id = R.mipmap.ic_launcher),
+                contentDescription = "AniKuroi",
                 modifier = Modifier.size(100.dp)
             )
 
@@ -1119,25 +1141,6 @@ fun MainContent(viewModel: MovieViewModel) {
             }
         }
 
-        // Support Unlock Dialog (for Castle & AniFam 12-hour pass)
-        if (viewModel.showSupportDialog) {
-            SupportUnlockDialog(
-                viewModel = viewModel,
-                onDismiss = {
-                    viewModel.showSupportDialog = false
-                    viewModel.pendingProviderSwitch = null
-                },
-                onUnlocked = {
-                    viewModel.showSupportDialog = false
-                    val pending = viewModel.pendingProviderSwitch
-                    if (pending != null) {
-                        viewModel.switchProvider(pending)
-                        viewModel.pendingProviderSwitch = null
-                    }
-                }
-            )
-        }
-
         // In-App Smart/Force Update Screen
         val updateInfo = viewModel.availableUpdateInfo
         if (updateInfo != null && viewModel.playInfo == null) {
@@ -1183,7 +1186,7 @@ fun MainContent(viewModel: MovieViewModel) {
                     prefs.edit().putLong("last_telegram_prompt_timestamp", System.currentTimeMillis()).apply()
                     showTelegramDialog = false
                 },
-                telegramUrl = "https://t.me/AnyFilmOfficial"
+                telegramUrl = "https://t.me/AnimeVerse_Hindi_HD"
             )
         }
     }
