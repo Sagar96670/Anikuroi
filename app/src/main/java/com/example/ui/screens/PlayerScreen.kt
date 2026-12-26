@@ -60,7 +60,6 @@ import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
 import com.example.ui.components.DownloadQualityPickerSheet
-import com.example.ui.components.SupportUnlockDialog
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
 import kotlinx.coroutines.isActive
@@ -76,6 +75,11 @@ import androidx.media3.ui.PlayerView
 import android.net.Uri
 import android.content.Intent
 import com.example.R
+import com.example.ads.AniKuroiAdConfig
+import com.example.ads.UnityAdsController
+import com.unity3d.ads.UnityAds
+import com.unity3d.services.banners.BannerView
+import com.unity3d.services.banners.UnityBannerSize
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -265,12 +269,41 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val playInfo = viewModel.playInfo ?: return
     val subject = viewModel.selectedSubject ?: return
     val context = LocalContext.current
+    // Prefer explicit subject metadata; episode-list presence is a safe series fallback.
+    val isEpisodeContent = subject.isTvShow || viewModel.episodesList.isNotEmpty()
+    val episodeAdKey = viewModel.currentEpisode?.episodeId
+        ?: "S${viewModel.selectedSeason}E${viewModel.currentEpisode?.episodeNumber ?: 1}"
 
     val selectedStream = viewModel.selectedStream
     val rawUrl = selectedStream?.url ?: ""
     val streamUrl = if (rawUrl == "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4") "" else rawUrl
     val selectedCookie = selectedStream?.cookie ?: ""
     val subtitleUrl = viewModel.selectedSubtitle?.url
+    val durationTraceProvider = when {
+        viewModel.isCastle || streamUrl.contains("fcxmb.com", ignoreCase = true) ||
+            streamUrl.contains("hwnou.com", ignoreCase = true) -> "Castle"
+        viewModel.isAniFam || listOf("zokoanime", "dramahot", "megaplay", "shiora", "anipixcdn")
+            .any { streamUrl.contains(it, ignoreCase = true) } -> "AniFam"
+        viewModel.isMxPlayer -> "MXPlayer"
+        else -> "MovieBox"
+    }
+    // Redact signed query parameters/cookies while retaining the resolved CDN host and path.
+    val diagnosticStreamUrl = remember(streamUrl) {
+        runCatching {
+            Uri.parse(streamUrl).let { uri ->
+                "${uri.scheme}://${uri.host}${uri.encodedPath.orEmpty()}"
+            }
+        }.getOrDefault("unparseable")
+    }
+    LaunchedEffect(subject.id, subject.duration, streamUrl, viewModel.currentEpisode?.episodeId) {
+        android.util.Log.d(
+            "AniKuroiDurationTrace",
+            "SOURCE subjectId=${subject.id} subject.duration=${subject.duration} " +
+                "provider=$durationTraceProvider streamUrl=$diagnosticStreamUrl " +
+                "episode=${viewModel.currentEpisode?.episodeId} " +
+                "viewModel.mediaDurationMs=${viewModel.mediaDurationMs}"
+        )
+    }
 
     val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam) {
         val map = mutableMapOf<String, String>()
@@ -498,7 +531,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             .setAudioAttributes(audioAttributes, false)
             .build().apply {
                 volume = 1.0f
-                playWhenReady = viewModel.isPlaying
+                // Hold playback until the shared pre-roll gate completes.
+                playWhenReady = false
             }
     }
     DisposableEffect(exoPlayer) {
@@ -547,7 +581,34 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     var currentProgressMs by remember { mutableStateOf(viewModel.playbackProgressMs) }
-    var durationMs by remember { mutableStateOf(viewModel.mediaDurationMs) }
+    // Never carry a previous stream's duration into a new media source.
+    // ExoPlayer is the only source for the active timeline.
+    var durationMs by remember(
+        subject.id,
+        streamUrl,
+        selectedCookie,
+        viewModel.currentEpisode?.episodeId
+    ) { mutableStateOf(0L) }
+    val adBreakPositionsMs = remember(durationMs, isEpisodeContent) {
+        AniKuroiAdConfig.midRollMarkers(durationMs, isEpisode = isEpisodeContent)
+            .filter { markerMs -> durationMs > 0L && markerMs > 0L && markerMs < durationMs }
+    }
+    LaunchedEffect(durationMs, adBreakPositionsMs) {
+        android.util.Log.d(
+            "AniKuroiDurationTrace",
+            "TIMELINE_STATE provider=$durationTraceProvider player/local.durationMs=$durationMs " +
+                "viewModel.mediaDurationMs=${viewModel.mediaDurationMs} " +
+                "adBreakPositionsMs=$adBreakPositionsMs"
+        )
+    }
+    // Content identity is stable across provider/stream switches.
+    val adSessionKey = if (isEpisodeContent) "${subject.id}:$episodeAdKey" else subject.id.ifBlank { rawUrl }
+    val shownAdBreaks = remember(adSessionKey) { mutableStateListOf<Long>() }
+    var preRollAttemptedSessionKey by remember { mutableStateOf<String?>(null) }
+    var preRollCompletedSessionKey by remember { mutableStateOf<String?>(null) }
+    var preRollShouldResume by remember { mutableStateOf(false) }
+    var resumePlaybackAfterAd by remember { mutableStateOf(false) }
+    var isAdBreakSequenceActive by remember { mutableStateOf(false) }
     var isSeeking by remember { mutableStateOf(false) }
     var seekPositionMs by remember { mutableStateOf(0L) }
     var seekFraction by remember { mutableStateOf(0f) }
@@ -567,9 +628,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Sync native playlist next/prev buttons transitions with ViewModel selections & W2G Live Sync
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, adSessionKey) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && preRollCompletedSessionKey != adSessionKey) {
+                    preRollShouldResume = true
+                    exoPlayer.pause()
+                    viewModel.isPlaying = false
+                    return
+                }
                 viewModel.isPlaying = playWhenReady
                 // Live Sync: If host, broadcast play/pause state and current position
                 if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
@@ -578,14 +645,87 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 }
             }
 
+            override fun onTimelineChanged(
+                timeline: androidx.media3.common.Timeline,
+                reason: Int
+            ) {
+                // Some HLS/DASH sources publish their real duration after READY.
+                // Refresh the UI as soon as ExoPlayer's timeline becomes known.
+                val timelineDurationMs = exoPlayer.duration
+                android.util.Log.d(
+                    "AniKuroiDurationTrace",
+                    "onTimelineChanged reason=$reason player.duration=$timelineDurationMs " +
+                        "local.durationMs(before)=$durationMs " +
+                        "viewModel.mediaDurationMs=${viewModel.mediaDurationMs} " +
+                        "adBreakPositionsMs(current)=${AniKuroiAdConfig.midRollMarkers(timelineDurationMs, isEpisode = isEpisodeContent)}"
+                )
+                if (timelineDurationMs > 0L) {
+                    durationMs = timelineDurationMs
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                // The playlist normally advances automatically; this is a
+                // standalone episode source that reaches STATE_ENDED without a playlist transition.
+                if (playbackState == androidx.media3.common.Player.STATE_ENDED && isEpisodeContent) {
+                    val current = viewModel.currentEpisode
+                    val currentIndex = viewModel.episodesList.indexOfFirst { it.episodeId == current?.episodeId }
+                    if (currentIndex >= 0 && currentIndex < viewModel.episodesList.lastIndex) {
+                        viewModel.playNextEpisode()
+                    }
+                }
+
                 // Live Sync: When video is loaded and ready, set duration and sync initial position
                 if (playbackState == androidx.media3.common.Player.STATE_READY) {
                     val dur = exoPlayer.duration
+                    android.util.Log.d(
+                        "AniKuroiDurationTrace",
+                        "STATE_READY player.duration=$dur local.durationMs(before)=$durationMs " +
+                            "viewModel.mediaDurationMs=${viewModel.mediaDurationMs} " +
+                            "adBreakPositionsMs(current)=${AniKuroiAdConfig.midRollMarkers(dur, isEpisode = isEpisodeContent)}"
+                    )
                     if (dur > 0) {
                         durationMs = dur
                     }
                     currentProgressMs = exoPlayer.currentPosition
+
+                    // Shared pre-roll gate for every movie, anime title, and series episode.
+                    // It is content-scoped, not provider- or stream-URL-scoped.
+                    if (preRollAttemptedSessionKey != adSessionKey &&
+                        preRollCompletedSessionKey != adSessionKey
+                    ) {
+                        preRollAttemptedSessionKey = adSessionKey
+                        preRollShouldResume = preRollShouldResume || viewModel.isPlaying || exoPlayer.playWhenReady
+                        exoPlayer.pause()
+                        viewModel.isPlaying = false
+                        val activity = context as? android.app.Activity
+                        if (activity == null) {
+                            preRollCompletedSessionKey = adSessionKey
+                            if (preRollShouldResume) {
+                                exoPlayer.play()
+                                viewModel.isPlaying = true
+                            }
+                            preRollShouldResume = false
+                        } else {
+                            UnityAdsController.showInterstitial(
+                                activity = activity,
+                                onAdStarted = {
+                                    exoPlayer.pause()
+                                    viewModel.isPlaying = false
+                                },
+                                onFinished = {
+                                    preRollCompletedSessionKey = adSessionKey
+                                    if (preRollShouldResume &&
+                                        !activity.isFinishing && !activity.isDestroyed
+                                    ) {
+                                        exoPlayer.play()
+                                        viewModel.isPlaying = true
+                                    }
+                                    preRollShouldResume = false
+                                }
+                            )
+                        }
+                    }
 
                     if (viewModel.isAniFam && viewModel.activeW2GRoom != null) {
                         val initialPosMs = (viewModel.activeW2GRoom?.state?.positionSeconds ?: 0) * 1000L
@@ -595,8 +735,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                         }
                         if (!viewModel.isHostingW2G) {
                             val hostPlaying = viewModel.activeW2GRoom?.state?.playing == true
-                            exoPlayer.playWhenReady = hostPlaying
-                            viewModel.isPlaying = hostPlaying
+                            if (preRollCompletedSessionKey == adSessionKey) {
+                                exoPlayer.playWhenReady = hostPlaying
+                                viewModel.isPlaying = hostPlaying
+                            } else {
+                                preRollShouldResume = hostPlaying
+                                exoPlayer.pause()
+                                viewModel.isPlaying = false
+                            }
                         }
                     }
                 }
@@ -792,9 +938,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             val startPos = viewModel.playbackProgressMs.coerceAtLeast(0L)
             exoPlayer.seekTo(startPos)
             currentProgressMs = startPos
-            if (viewModel.isPlaying) {
-                exoPlayer.play()
-            }
+            // Playback starts only after STATE_READY has completed the pre-roll attempt.
 
             // Prepare read-only preview player for live scrubbing
             try {
@@ -865,10 +1009,17 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Play/Pause sync
-    LaunchedEffect(viewModel.isPlaying) {
-        if (viewModel.isPlaying != exoPlayer.playWhenReady) {
-            exoPlayer.playWhenReady = viewModel.isPlaying
+    // Keep play/pause requests behind the pre-roll gate for this content session.
+    LaunchedEffect(viewModel.isPlaying, preRollCompletedSessionKey, adSessionKey) {
+        if (preRollCompletedSessionKey == adSessionKey) {
+            if (viewModel.isPlaying != exoPlayer.playWhenReady) {
+                exoPlayer.playWhenReady = viewModel.isPlaying
+            }
+        } else {
+            if (viewModel.isPlaying || exoPlayer.playWhenReady) {
+                preRollShouldResume = true
+            }
+            exoPlayer.pause()
         }
     }
 
@@ -1115,15 +1266,47 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         } catch (_: Exception) {}
     }
 
-    // Listen to player progress ticking
-    LaunchedEffect(viewModel.isPlaying) {
+    // Listen to player progress ticking for the active content session.
+    LaunchedEffect(viewModel.isPlaying, adSessionKey) {
         if (viewModel.isPlaying) {
             while (true) {
-                if (!isSeeking && !viewModel.isPlaybackLoading && System.currentTimeMillis() - lastSeekFinishedTime > 1200L) {
+                if (!isSeeking && !isAdBreakSequenceActive &&
+                    preRollCompletedSessionKey == adSessionKey &&
+                    !viewModel.isPlaybackLoading &&
+                    System.currentTimeMillis() - lastSeekFinishedTime > 1200L
+                ) {
                     val pos = exoPlayer.currentPosition
                     val dur = exoPlayer.duration
+                    // Use the same in-range marker list as the timeline. Ad checks
+                    // never change the stream duration or seekable media range.
+                    val crossedAdBreak = adBreakPositionsMs.firstOrNull { marker ->
+                        marker !in shownAdBreaks && currentProgressMs < marker && pos >= marker
+                    }
+                    if (crossedAdBreak != null) {
+                        shownAdBreaks.add(crossedAdBreak)
+                        val activity = context as? android.app.Activity
+                        if (activity != null) {
+                            isAdBreakSequenceActive = true
+                            UnityAdsController.showInterstitial(
+                                activity = activity,
+                                onAdStarted = {
+                                    resumePlaybackAfterAd = exoPlayer.isPlaying
+                                    exoPlayer.pause()
+                                    viewModel.isPlaying = false
+                                },
+                                onFinished = {
+                                    isAdBreakSequenceActive = false
+                                    if (resumePlaybackAfterAd && !activity.isFinishing && !activity.isDestroyed) {
+                                        exoPlayer.play()
+                                        viewModel.isPlaying = true
+                                    }
+                                    resumePlaybackAfterAd = false
+                                }
+                            )
+                        }
+                    }
+                    currentProgressMs = pos
                     if (dur > 0) {
-                        currentProgressMs = pos
                         durationMs = dur
                         viewModel.updatePlaybackProgress(pos, dur)
                     }
@@ -1479,11 +1662,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             val current = exoPlayer.currentPosition
                                             val dur = exoPlayer.duration
                                             val target = if (dur > 0) (current + 10000L).coerceAtMost(dur) else current + 10000L
-                                            exoPlayer.seekTo(target)
-                                            if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
-                                                val posSec = (target / 1000).toInt().coerceAtLeast(0)
-                                                viewModel.syncW2GPlayback("seek", posSec)
-                                            }
+                                            seekAcrossAdBreaks(
+                                                target,
+                                                afterSeek = {
+                                                    if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
+                                                        val posSec = (target / 1000).toInt().coerceAtLeast(0)
+                                                        viewModel.syncW2GPlayback("seek", posSec)
+                                                    }
+                                                }
+                                            )
                                             doubleTapActionSide = "right"
                                             doubleTapActionText = "+10s"
                                             gestureAnimTrigger = System.currentTimeMillis()
@@ -1924,8 +2111,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         .background(Color.Black.copy(alpha = 0.45f))
                                         .clickable {
                                             val target = (exoPlayer.currentPosition + 10000L).coerceAtMost(durationMs)
-                                            exoPlayer.seekTo(target)
-                                            currentProgressMs = target
+                                             seekAcrossAdBreaks(target)
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -2053,11 +2239,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     VideoProgressBar(
                                         currentPositionMs = if (isSeeking) seekPositionMs else currentProgressMs,
                                         durationMs = durationMs,
+                                        adBreakPositionsMs = adBreakPositionsMs,
                                         onSeek = { seekPositionMs = it },
                                         onSeekFinished = { targetMs ->
                                             lastSeekFinishedTime = System.currentTimeMillis()
                                             currentProgressMs = targetMs
-                                            exoPlayer.seekTo(targetMs)
+                                            seekAcrossAdBreaks(targetMs)
                                         },
                                         onSeekingChanged = { seeking, ms, frac ->
                                             isSeeking = seeking
@@ -2065,7 +2252,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             seekPositionMs = ms
                                             seekFraction = frac
                                         },
-                                        enabled = true,
+                                        enabled = !isAdBreakSequenceActive && preRollCompletedSessionKey == adSessionKey,
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(horizontal = 12.dp)
@@ -2219,10 +2406,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                                     viewModel.isGuestWatchingOnOwn = false
                                                     val state = viewModel.activeW2GRoom?.state
                                                     val targetPosMs = (state?.positionSeconds ?: 0) * 1000L
-                                                    exoPlayer.seekTo(targetPosMs)
                                                     val hostPlaying = state?.playing == true
-                                                    exoPlayer.playWhenReady = hostPlaying
-                                                    viewModel.isPlaying = hostPlaying
+                                                    seekAcrossAdBreaks(
+                                                        targetPosMs,
+                                                        afterSeek = {
+                                                            exoPlayer.playWhenReady = hostPlaying
+                                                            viewModel.isPlaying = hostPlaying
+                                                        },
+                                                        resumeAfterSequence = hostPlaying
+                                                    )
                                                 }
                                         ) {
                                             Row(
@@ -2379,6 +2571,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     VideoProgressBar(
                                         currentPositionMs = if (isSeeking) seekPositionMs else currentProgressMs,
                                         durationMs = durationMs,
+                                        adBreakPositionsMs = adBreakPositionsMs,
                                         onSeek = { seekPositionMs = it },
                                         onSeekFinished = { targetMs ->
                                             lastSeekFinishedTime = System.currentTimeMillis()
@@ -2386,11 +2579,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             if (viewModel.isAniFam && viewModel.activeW2GRoom != null && !viewModel.isHostingW2G) {
                                                 viewModel.isGuestWatchingOnOwn = true
                                             }
-                                            exoPlayer.seekTo(targetMs)
-                                            if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
-                                                val posSec = (targetMs / 1000).toInt().coerceAtLeast(0)
-                                                viewModel.syncW2GPlayback("seek", posSec)
-                                            }
+                                            seekAcrossAdBreaks(
+                                                targetMs,
+                                                afterSeek = {
+                                                    if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
+                                                        val posSec = (targetMs / 1000).toInt().coerceAtLeast(0)
+                                                        viewModel.syncW2GPlayback("seek", posSec)
+                                                    }
+                                                }
+                                            )
                                         },
                                         onSeekingChanged = { seeking, ms, frac ->
                                             isSeeking = seeking
@@ -2400,7 +2597,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             seekPositionMs = ms
                                             seekFraction = frac
                                         },
-                                        enabled = true,
+                                        enabled = !isAdBreakSequenceActive && preRollCompletedSessionKey == adSessionKey,
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(horizontal = 8.dp)
@@ -2463,6 +2660,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         )
                                     }
                                 }
+                                if (!isFullscreen && AniKuroiAdConfig.ADS_ENABLED) {
+                                    UnityBannerAdSlot()
+                                }
                             }
                         }
                     }
@@ -2512,8 +2712,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             .background(Color.Black.copy(alpha = 0.85f))
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
                             .clickable {
-                                exoPlayer.seekTo(introEndSec * 1000L)
-                                currentProgressMs = introEndSec * 1000L
+                                seekAcrossAdBreaks(introEndSec * 1000L)
                             }
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                     ) {
@@ -2869,10 +3068,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             viewModel.isGuestWatchingOnOwn = false
                             val state = viewModel.activeW2GRoom?.state
                             val targetPosMs = (state?.positionSeconds ?: 0) * 1000L
-                            exoPlayer.seekTo(targetPosMs)
                             val hostPlaying = state?.playing == true
-                            exoPlayer.playWhenReady = hostPlaying
-                            viewModel.isPlaying = hostPlaying
+                            seekAcrossAdBreaks(
+                                targetPosMs,
+                                afterSeek = {
+                                    exoPlayer.playWhenReady = hostPlaying
+                                    viewModel.isPlaying = hostPlaying
+                                },
+                                resumeAfterSequence = hostPlaying
+                            )
                         }
                     )
                 } else {
