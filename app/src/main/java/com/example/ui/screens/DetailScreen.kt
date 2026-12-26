@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
@@ -197,12 +196,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             modifier = Modifier.weight(1f)
                         )
                         if (!subject.isTvShow) {
-                            IconButton(onClick = {
-                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.showSupportDialog = true
-                                } else {
-                                    openDownloadSheet(null)
-                            }) {
+                            IconButton(onClick = { openDownloadSheet(null) }) {
                                 Icon(
                                     imageVector = Icons.Filled.Download,
                                     contentDescription = "Download Movie",
@@ -408,12 +402,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                         Spacer(modifier = Modifier.height(10.dp))
 
                         OutlinedButton(
-                            onClick = {
-                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.showSupportDialog = true
-                                } else {
-                                    openDownloadSheet(null)
-                            },
+                            onClick = { openDownloadSheet(null) },
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = ObsidianCard,
                                 contentColor = Color.White
@@ -552,13 +541,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             }
                             val context = LocalContext.current
                             IconButton(
-                                onClick = {
-                                    if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                        viewModel.showSupportDialog = true
-                                    } else {
-                                        openDownloadSheet(ep)
-                                    }
-                                },
+                                onClick = { openDownloadSheet(ep) },
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
