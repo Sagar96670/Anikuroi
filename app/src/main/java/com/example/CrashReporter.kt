@@ -41,7 +41,7 @@ object CrashReporter {
         private val previous: Thread.UncaughtExceptionHandler?
     ) : Thread.UncaughtExceptionHandler {
         override fun uncaughtException(thread: Thread, error: Throwable) {
-            if (handlingCrash.compareAndSet(false, true)) {
+            if (CrashReporter.handlingCrash.compareAndSet(false, true)) {
                 runCatching {
                     val writer = StringWriter()
                     error.printStackTrace(PrintWriter(writer))
