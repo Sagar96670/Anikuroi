@@ -32,7 +32,7 @@ object RadioBrowserClient {
     private const val TAG = "CineMusicRadio"
     private val defaultMirrors = listOf(
         "https://de1.api.radio-browser.info",
-        "https://nl1.api.radio-browser.info",
+        "https://fi1.api.radio-browser.info",
         "https://at1.api.radio-browser.info",
         "https://fr1.api.radio-browser.info"
     )
@@ -273,6 +273,7 @@ object RadioBrowserClient {
                 val playable = resolved.ifBlank { url }
                 if (uuid.isBlank() || name.isBlank() || !playable.startsWith("http")) continue
                 if (!seen.add(uuid)) continue
+                val rawLang = optText(obj, "language").ifBlank { optText(obj, "languagecodes") }
                 add(
                     RadioStation(
                         stationUuid = uuid,
@@ -283,7 +284,7 @@ object RadioBrowserClient {
                         favicon = cleanFaviconUrl(optText(obj, "favicon")),
                         country = optText(obj, "country"),
                         countryCode = optText(obj, "countrycode").uppercase(Locale.ROOT),
-                        language = optText(obj, "language"),
+                        language = rawLang,
                         tags = optText(obj, "tags"),
                         codec = optText(obj, "codec"),
                         bitrate = obj.optInt("bitrate", 0),
@@ -410,7 +411,7 @@ object RadioBrowserClient {
         val canonical = normalizeLanguage(language)
         val aliases = languageAliases(language)
         val merged = LinkedHashMap<String, RadioStation>()
-        val pageSize = 200
+        val pageSize = 500
         val maxRequests = 8
         var requests = 0
         var anySuccess = false
@@ -428,9 +429,9 @@ object RadioBrowserClient {
                     put("offset", offset.toString())
                     put("limit", pageSize.toString())
                 }
-                val raw = getJson("json/stations/search", params) ?: break
+                val raw = getJson("json/stations/search", params) ?: continue@outer
                 requests++
-                val arr = runCatching { JSONArray(raw) }.getOrNull() ?: break
+                val arr = runCatching { JSONArray(raw) }.getOrNull() ?: continue@outer
                 anySuccess = true
                 parseStations(raw).forEach { st ->
                     if (stationMatchesLanguage(st.language, canonical)) {

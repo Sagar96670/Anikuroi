@@ -1122,6 +1122,8 @@ fun ForceUpdateFullScreen(
         modifier = Modifier
             .fillMaxSize()
             .cineVaultScreenBackground()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1161,9 +1163,16 @@ fun ForceUpdateFullScreen(
             Card(
                 colors = CardDefaults.cardColors(containerColor = ObsidianCard),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
                     Text(
                         text = "What's New in this update:",
                         color = Color.White,
@@ -1294,7 +1303,9 @@ fun AppUpdateDialog(
         Card(
             modifier = Modifier
                 .fillMaxWidth(0.86f)
-                .wrapContentHeight(),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(vertical = 16.dp),
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F24)),
             elevation = CardDefaults.cardElevation(defaultElevation = 14.dp)
@@ -1344,15 +1355,23 @@ fun AppUpdateDialog(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = ObsidianCard),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
                     ) {
-                        Text(
-                            text = updateInfo.changelog,
-                            color = Color(0xFFB0B3B8),
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = updateInfo.changelog,
+                                color = Color(0xFFB0B3B8),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
                     }
                 } else {
                     Spacer(modifier = Modifier.height(10.dp))

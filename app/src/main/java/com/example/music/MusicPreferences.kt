@@ -22,6 +22,8 @@ object MusicPreferences {
     private const val KEY_DOWNLOAD_QUALITY = "music_download_quality"
     private const val KEY_DOWNLOAD_REMEMBERED = "music_download_remembered"
     private const val KEY_WIFI_ONLY_DOWNLOAD = "music_wifi_only_download"
+    private const val KEY_SMART_DOWNLOAD_LIKED = "music_smart_download_liked"
+    private const val KEY_YT_RESULTS_FIRST = "music_yt_results_first"
     private const val KEY_CATALOG_CHOICE = "music_catalog_choice"
     private const val KEY_ENABLED_SOURCES = "music_enabled_sources"
     private const val KEY_CUSTOM_PROVIDERS = "music_custom_providers"
@@ -79,6 +81,14 @@ object MusicPreferences {
         private set
 
     var wifiOnlyDownloads by mutableStateOf(false)
+        private set
+
+    /** Automatically download newly liked songs using current quality & Wi-Fi settings (default OFF). */
+    var smartDownloadLiked by mutableStateOf(false)
+        private set
+
+    /** Show YouTube Music search results above JioSaavn when ON (default OFF). */
+    var youtubeResultsFirst by mutableStateOf(false)
         private set
 
     var autoplayEnabled by mutableStateOf(true)
@@ -144,12 +154,13 @@ object MusicPreferences {
         private set
     var surroundStrength by mutableStateOf(0.6f)
         private set
-    var enhancementMode by mutableStateOf(EnhancementMode.AUTO)
+    var enhancementMode by mutableStateOf(EnhancementMode.OFF)
         private set
 
     fun initialize(context: Context) {
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
+        YouTubeMusicAuth.initialize(context)
 
         val langRaw = p.getString(KEY_LANGUAGES, null)
         if (!langRaw.isNullOrBlank()) {
@@ -182,6 +193,8 @@ object MusicPreferences {
         downloadQuality = MusicAudioQuality.fromId(p.getString(KEY_DOWNLOAD_QUALITY, MusicAudioQuality.HIGH.id))
         downloadQualityRemembered = p.getBoolean(KEY_DOWNLOAD_REMEMBERED, false)
         wifiOnlyDownloads = p.getBoolean(KEY_WIFI_ONLY_DOWNLOAD, false)
+        smartDownloadLiked = p.getBoolean(KEY_SMART_DOWNLOAD_LIKED, false)
+        youtubeResultsFirst = p.getBoolean(KEY_YT_RESULTS_FIRST, false)
         autoplayEnabled = p.getBoolean(KEY_AUTOPLAY, true)
         preloadNextEnabled = p.getBoolean(KEY_PRELOAD_NEXT, true)
         resumeQueueEnabled = p.getBoolean(KEY_RESUME_QUEUE, true)
@@ -224,7 +237,7 @@ object MusicPreferences {
         bassStrength = p.getFloat(KEY_BASS_STRENGTH, 0.55f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         surroundEnabled = p.getBoolean(KEY_SURROUND_ENABLED, false)
         surroundStrength = p.getFloat(KEY_SURROUND_STRENGTH, 0.6f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.6f
-        enhancementMode = EnhancementMode.fromId(p.getString(KEY_ENHANCEMENT_MODE, EnhancementMode.AUTO.id))
+        enhancementMode = EnhancementMode.fromId(p.getString(KEY_ENHANCEMENT_MODE, EnhancementMode.OFF.id))
     }
 
     fun isSourceEnabled(source: MusicSource): Boolean =
@@ -239,6 +252,11 @@ object MusicPreferences {
         }
         selectedLanguages = current
         prefs?.edit()?.putString(KEY_LANGUAGES, current.joinToString(","))?.apply()
+    }
+
+    fun updateYoutubeResultsFirst(enabled: Boolean) {
+        youtubeResultsFirst = enabled
+        prefs?.edit()?.putBoolean(KEY_YT_RESULTS_FIRST, enabled)?.apply()
     }
 
     fun updateCatalogChoice(choice: MusicCatalogChoice) {
@@ -365,6 +383,11 @@ object MusicPreferences {
     fun updateWifiOnlyDownloads(enabled: Boolean) {
         wifiOnlyDownloads = enabled
         prefs?.edit()?.putBoolean(KEY_WIFI_ONLY_DOWNLOAD, enabled)?.apply()
+    }
+
+    fun updateSmartDownloadLiked(enabled: Boolean) {
+        smartDownloadLiked = enabled
+        prefs?.edit()?.putBoolean(KEY_SMART_DOWNLOAD_LIKED, enabled)?.apply()
     }
 
     fun updateAutoplayEnabled(enabled: Boolean) {

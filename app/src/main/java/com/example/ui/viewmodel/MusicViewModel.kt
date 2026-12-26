@@ -35,12 +35,19 @@ import com.example.data.model.RadioStation
 import com.example.data.network.JioSaavnNetworkClient
 import com.example.data.network.RadioBrowserClient
 import com.example.data.network.RadioStationPage
+import com.example.data.network.SaavnSearchPage
 import com.example.data.network.YouTubeMusicClient
+import com.example.data.network.YouTubeSearchPage
+import com.example.music.BichordRecommendations
 import com.example.music.LocalMusicManager
 import com.example.music.MusicBatchEnqueueResult
 import com.example.music.MusicDownloadEngine
+import com.example.music.MusicHiddenTracksStore
 import com.example.music.MusicMatching
+import com.example.music.MusicPlayerController
 import com.example.music.MusicPreferences
+import com.example.music.MusicSearchIntelligence
+import com.example.music.YouTubeMusicAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,9 +66,12 @@ data class ForYouMix(
     val title: String,
     val subtitle: String,
     val tracks: List<MusicTrack> = emptyList(),
-    val radioSeed: MusicTrack? = null
+    val radioSeed: MusicTrack? = null,
+    val source: MusicSource? = null,
+    val artworkUrl: String = "",
+    val ytPlaylistId: String = ""
 ) {
-    val canPlay: Boolean get() = tracks.isNotEmpty() || radioSeed != null
+    val canPlay: Boolean get() = tracks.isNotEmpty() || radioSeed != null || ytPlaylistId.isNotBlank()
 }
 
 private val DEFAULT_RADIO_GENRES = listOf(
@@ -147,6 +157,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var searchError by mutableStateOf<String?>(null)
         private set
+    var searchErrorIsNetwork by mutableStateOf(false)
+        private set
     var searchSongs by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
     var searchArtists by mutableStateOf<List<MusicArtist>>(emptyList())
@@ -159,7 +171,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var searchStream by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
+    var searchRemixes by mutableStateOf<List<MusicTrack>>(emptyList())
+        private set
+    var searchSuggestions by mutableStateOf<List<String>>(emptyList())
+        private set
+    var isLoadingSuggestions by mutableStateOf(false)
+        private set
+    var searchSuggestionUsed by mutableStateOf<String?>(null)
+        private set
+    var hasMoreSearch by mutableStateOf(false)
+        private set
+    var isLoadingMoreSearch by mutableStateOf(false)
+        private set
     private var searchJob: Job? = null
+    private var suggestionsJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var searchGeneration: Long = 0L
+    private var ytContinuationToken: String? = null
+    private var jioSearchPage: Int = 1
+    private var jioHasMore: Boolean = false
+    private var activeSearchQuery: String = ""
+    private var activeNetworkQuery: String = ""
 
     // --- Detail navigation state ---
     var selectedArtist by mutableStateOf<MusicArtist?>(null)
@@ -274,45 +306,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         return@launch
                     }
-                    // Issue 36: Keep JioSaavn and YouTube Music requests independent.
-                    coroutineScope {
-                        val saavnDeferred = if (jioOn) async {
-                            runCatching { JioSaavnNetworkClient.getHomeSections(MusicPreferences.selectedLanguages) }
-                                .getOrDefault(emptyList())
-                                .map { sec ->
-                                    val visibleItems = sec.items.filterNot { item ->
-                                        item is MusicBrowseItem.TrackItem && com.example.music.MusicHiddenTracksStore.isHidden(item.track)
-                                    }
-                                    sec.copy(items = rotateForRefresh(visibleItems, nonce))
-                                }
-                                .filter { it.items.isNotEmpty() }
-                        } else null
-                        val ytDeferred = if (ytOn) async {
-                            runCatching { YouTubeMusicClient.getHomeSections(MusicPreferences.selectedLanguages) }
-                                .getOrDefault(emptyList())
-                                .map { sec ->
-                                    val visibleItems = sec.items.filterNot { item ->
-                                        item is MusicBrowseItem.TrackItem && com.example.music.MusicHiddenTracksStore.isHidden(item.track)
-                                    }
-                                    sec.copy(items = rotateForRefresh(visibleItems, nonce))
-                                }
-                                .filter { it.items.isNotEmpty() }
-                        } else null
-                        val saavn = saavnDeferred?.await().orEmpty()
-                        if (saavn.isNotEmpty()) {
-                            val firstEditorial = saavn.firstOrNull { !it.isQuickPicks }
-                            val mapped = saavn.map { sec ->
-                                if (sec === firstEditorial) sec.copy(title = "Top picks for you", isEditorialHero = true)
-                                else sec
-                            }
-                            sections.addAll(mapped)
-                        }
-                        val ytSections = ytDeferred?.await().orEmpty()
-                        if (ytSections.isNotEmpty()) {
-                            val existingIds = sections.map { it.id }.toSet()
-                            sections.addAll(ytSections.filterNot { it.id in existingIds })
-                        }
-                    }
+                    val bichord = runCatching {
+                        BichordRecommendations.build(
+                            BichordRecommendations.Request(
+                                languages = MusicPreferences.selectedLanguages,
+                                jioEnabled = jioOn,
+                                ytEnabled = ytOn,
+                                history = historyTracks.value.map { it.toMusicTrack() },
+                                liked = likedTracks.value.map { it.toMusicTrack() },
+                                favoriteArtists = favoriteArtists.value.map {
+                                    BichordRecommendations.TasteArtist(
+                                        name = it.name,
+                                        artistId = it.rawId,
+                                        source = MusicSource.fromId(it.source)
+                                    )
+                                },
+                                currentTrack = MusicPlayerController.currentTrack.value,
+                                refreshNonce = nonce,
+                                isHidden = { MusicHiddenTracksStore.isHidden(it) }
+                            )
+                        )
+                    }.getOrDefault(emptyList())
+                    sections.addAll(bichord)
                 }
             }
 
@@ -445,10 +460,59 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         importPreviewRows = emptyList()
     }
 
+    fun dismissSearchSuggestions() {
+        suggestionsJob?.cancel()
+        searchSuggestions = emptyList()
+        isLoadingSuggestions = false
+    }
+
+    private fun recentSuggestionsFor(query: String): List<String> {
+        val q = query.trim().lowercase()
+        return recentMusicSearches.value
+            .asSequence()
+            .filter { it.source == "CineMusic" }
+            .map { it.term.trim() }
+            .filter { it.isNotBlank() && (q.isEmpty() || it.lowercase().contains(q)) && !it.equals(query.trim(), ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+            .take(6)
+            .toList()
+    }
+
+    private fun fetchSuggestionsDebounced(trimmed: String, generation: Long) {
+        suggestionsJob?.cancel()
+        val ytAllowed = MusicPreferences.isSourceEnabled(MusicSource.YTMUSIC) &&
+            MusicSource.YTMUSIC.id in MusicPreferences.enabledSources &&
+            MusicPreferences.catalogChoice != MusicCatalogChoice.OFFLINE
+        suggestionsJob = viewModelScope.launch {
+            delay(180)
+            if (generation != searchGeneration || searchQuery.trim() != trimmed) return@launch
+            isLoadingSuggestions = true
+            val remote = if (ytAllowed) {
+                runCatching { YouTubeMusicClient.getSearchSuggestions(trimmed, limit = 8) }
+                    .getOrDefault(emptyList())
+            } else emptyList()
+            if (generation != searchGeneration || searchQuery.trim() != trimmed) return@launch
+            val combined = if (remote.isNotEmpty()) {
+                MusicSearchIntelligence.cleanSuggestions(
+                    remote.filterNot { it.equals(trimmed, ignoreCase = true) },
+                    limit = 6
+                )
+            } else {
+                recentSuggestionsFor(trimmed)
+            }
+            searchSuggestions = combined
+            isLoadingSuggestions = false
+        }
+    }
+
     fun onSearchQueryChanged(query: String, immediate: Boolean = false) {
         searchQuery = query
         searchJob?.cancel()
+        loadMoreJob?.cancel()
+        suggestionsJob?.cancel()
+        val gen = ++searchGeneration
         val trimmed = query.trim()
+        isLoadingMoreSearch = false
         if (trimmed.isEmpty()) {
             searchSongs = emptyList()
             searchArtists = emptyList()
@@ -456,14 +520,40 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             searchPlaylists = emptyList()
             searchStations = emptyList()
             searchStream = emptyList()
+            searchRemixes = emptyList()
+            searchSuggestions = emptyList()
+            searchSuggestionUsed = null
             searchError = null
+            searchErrorIsNetwork = false
             isSearching = false
+            isLoadingSuggestions = false
+            hasMoreSearch = false
+            ytContinuationToken = null
+            jioSearchPage = 1
+            jioHasMore = false
+            activeSearchQuery = ""
+            activeNetworkQuery = ""
             return
+        }
+        if (immediate) {
+            searchSuggestions = emptyList()
+            isLoadingSuggestions = false
+        } else {
+            fetchSuggestionsDebounced(trimmed, gen)
         }
         searchJob = viewModelScope.launch {
             if (!immediate) delay(300)
+            if (gen != searchGeneration) return@launch
             isSearching = true
             searchError = null
+            searchErrorIsNetwork = false
+            searchSuggestionUsed = null
+            ytContinuationToken = null
+            jioSearchPage = 1
+            jioHasMore = false
+            hasMoreSearch = false
+            activeSearchQuery = trimmed
+
             if (immediate) {
                 launch(Dispatchers.IO) {
                     runCatching {
@@ -484,37 +574,228 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val ytAllowed = MusicPreferences.isSourceEnabled(MusicSource.YTMUSIC) &&
                 MusicSource.YTMUSIC.id in MusicPreferences.enabledSources &&
                 MusicPreferences.catalogChoice != MusicCatalogChoice.OFFLINE
-            val (songs, artists, albums, pls, stations, stream) = coroutineScope {
-                val s = async { if (saavnAllowed) runCatching { JioSaavnNetworkClient.searchSongs(trimmed, 25) }.getOrDefault(emptyList()) else emptyList() }
+
+            val analysis = MusicSearchIntelligence.analyzeQuery(trimmed)
+            activeNetworkQuery = analysis.networkQuery
+
+            val bundle = coroutineScope {
+                val s = async {
+                    if (saavnAllowed) {
+                        runCatching { JioSaavnNetworkClient.searchSongsPage(analysis.networkQuery, 25, page = 1) }
+                            .getOrElse { SaavnSearchPage(emptyList(), hasMore = false, success = false) }
+                    } else SaavnSearchPage(emptyList(), hasMore = false, success = true)
+                }
                 val ar = async { if (saavnAllowed) runCatching { JioSaavnNetworkClient.searchArtists(trimmed, 12) }.getOrDefault(emptyList()) else emptyList() }
                 val al = async { if (saavnAllowed) runCatching { JioSaavnNetworkClient.searchAlbums(trimmed, 12) }.getOrDefault(emptyList()) else emptyList() }
                 val pl = async { if (saavnAllowed) runCatching { JioSaavnNetworkClient.searchPlaylists(trimmed, 12) }.getOrDefault(emptyList()) else emptyList() }
                 val st = async { if (MusicPreferences.catalogChoice != MusicCatalogChoice.OFFLINE) runCatching { RadioBrowserClient.searchStations(name = trimmed, limit = 20) }.getOrDefault(emptyList()) else emptyList() }
-                val yt = async { if (ytAllowed) runCatching { YouTubeMusicClient.searchSongs(trimmed, 25) }.getOrDefault(emptyList()) else emptyList() }
-                SearchBundle(s.await(), ar.await(), al.await(), pl.await(), st.await(), yt.await())
+                val yt = async {
+                    if (ytAllowed) {
+                        runCatching {
+                            YouTubeMusicClient.searchPage(
+                                analysis.networkQuery,
+                                params = YouTubeMusicClient.FILTER_SONGS,
+                                limit = 30
+                            )
+                        }.getOrElse { YouTubeSearchPage(emptyList(), null, success = false) }
+                    } else YouTubeSearchPage(emptyList(), null, success = true)
+                }
+                val ytVids = async {
+                    if (ytAllowed) {
+                        runCatching {
+                            YouTubeMusicClient.searchPage(
+                                analysis.networkQuery,
+                                params = YouTubeMusicClient.FILTER_VIDEOS,
+                                limit = 20
+                            )
+                        }.getOrElse { YouTubeSearchPage(emptyList(), null, success = true) }
+                    } else YouTubeSearchPage(emptyList(), null, success = true)
+                }
+                SearchBundle(s.await(), ar.await(), al.await(), pl.await(), st.await(), yt.await(), ytVids.await())
             }
-            if (searchQuery.trim() == trimmed) {
-                searchSongs = com.example.music.MusicHiddenTracksStore.filterVisible(songs)
-                searchArtists = artists
-                searchAlbums = albums
-                searchPlaylists = pls
-                searchStations = stations
-                searchStream = com.example.music.MusicHiddenTracksStore.filterVisible(stream)
-                isSearching = false
-                if (songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && pls.isEmpty() && stations.isEmpty() && stream.isEmpty()) {
-                    searchError = if (!saavnAllowed && !ytAllowed) "Online sources are off. Turn them on in Sources, or search your offline library." else "No results found for \"$trimmed\""
+            if (gen != searchGeneration || searchQuery.trim() != trimmed) return@launch
+
+            var saavnPage = bundle.songsPage
+            var ytPage = bundle.ytPage
+            var rankedSaavn = MusicSearchIntelligence.rankProviderResults(
+                MusicHiddenTracksStore.filterVisible(saavnPage.tracks),
+                trimmed
+            )
+            val visibleYt = MusicHiddenTracksStore.filterVisible(ytPage.tracks)
+            val hiddenDropped = ytPage.tracks.size - visibleYt.size
+            var rankedYt = MusicSearchIntelligence.rankProviderResults(
+                visibleYt,
+                trimmed
+            )
+            android.util.Log.i(
+                "CineMusicYT",
+                "searchResult q=\"$trimmed\" rawYt=${ytPage.tracks.size} hiddenStore=${MusicHiddenTracksStore.entities.value.size} hiddenDropped=$hiddenDropped rankedYt=${rankedYt.size} top5=${rankedYt.take(5).map { "${it.title} — ${it.artist}" }}"
+            )
+            val ytSongKeys = rankedYt.map { it.stableKey }.toSet()
+            var rankedRemixes = MusicSearchIntelligence.rankProviderResults(
+                MusicHiddenTracksStore.filterVisible(bundle.ytVideosPage.tracks),
+                trimmed,
+                allowRemixesAndEdits = true
+            ).filterNot { it.stableKey in ytSongKeys }
+            var usedSuggestion: String? = null
+
+            val allOnlineFailed = (saavnAllowed || ytAllowed) &&
+                (!saavnAllowed || !saavnPage.success) &&
+                (!ytAllowed || !ytPage.success)
+
+            // Fallback once to the top real search suggestion when results are genuinely empty.
+            if (!allOnlineFailed && rankedSaavn.isEmpty() && rankedYt.isEmpty() &&
+                bundle.artists.isEmpty() && bundle.albums.isEmpty() && bundle.playlists.isEmpty()
+            ) {
+                val sugCandidates = if (searchSuggestions.isNotEmpty()) searchSuggestions
+                else if (ytAllowed) runCatching { YouTubeMusicClient.getSearchSuggestions(trimmed, 5) }.getOrDefault(emptyList())
+                else emptyList()
+                val correction = MusicSearchIntelligence.bestSuggestionFallback(trimmed, sugCandidates)
+                if (correction != null) {
+                    val corrAnalysis = MusicSearchIntelligence.analyzeQuery(correction)
+                    coroutineScope {
+                        val s2 = async {
+                            if (saavnAllowed) {
+                                runCatching { JioSaavnNetworkClient.searchSongsPage(corrAnalysis.networkQuery, 25, page = 1) }
+                                    .getOrElse { SaavnSearchPage(emptyList(), hasMore = false, success = false) }
+                            } else SaavnSearchPage(emptyList(), hasMore = false, success = true)
+                        }
+                        val y2 = async {
+                            if (ytAllowed) {
+                                runCatching {
+                                    YouTubeMusicClient.searchPage(
+                                        corrAnalysis.networkQuery,
+                                        params = YouTubeMusicClient.FILTER_SONGS,
+                                        limit = 25
+                                    )
+                                }.getOrElse { YouTubeSearchPage(emptyList(), null, success = false) }
+                            } else YouTubeSearchPage(emptyList(), null, success = true)
+                        }
+                        val sp = s2.await()
+                        val yp = y2.await()
+                        val rs = MusicSearchIntelligence.rankProviderResults(MusicHiddenTracksStore.filterVisible(sp.tracks), correction)
+                        val ry = MusicSearchIntelligence.rankProviderResults(MusicHiddenTracksStore.filterVisible(yp.tracks), correction)
+                        if (gen == searchGeneration && (rs.isNotEmpty() || ry.isNotEmpty())) {
+                            saavnPage = sp
+                            ytPage = yp
+                            rankedSaavn = rs
+                            rankedYt = ry
+                            usedSuggestion = correction
+                            activeNetworkQuery = corrAnalysis.networkQuery
+                        }
+                    }
+                }
+            }
+
+            if (gen != searchGeneration || searchQuery.trim() != trimmed) return@launch
+            searchSongs = rankedSaavn
+            searchArtists = bundle.artists
+            searchAlbums = bundle.albums
+            searchPlaylists = bundle.playlists
+            searchStations = bundle.stations
+            searchStream = rankedYt
+            searchRemixes = rankedRemixes
+            searchSuggestionUsed = usedSuggestion
+            ytContinuationToken = ytPage.continuation
+            jioSearchPage = 1
+            jioHasMore = saavnPage.hasMore && saavnAllowed
+            hasMoreSearch = ytContinuationToken != null || jioHasMore
+            isSearching = false
+
+            if (rankedSaavn.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty() &&
+                bundle.playlists.isEmpty() && bundle.stations.isEmpty() && rankedYt.isEmpty()
+            ) {
+                when {
+                    !saavnAllowed && !ytAllowed -> {
+                        searchErrorIsNetwork = false
+                        searchError = "Online sources are off. Turn them on in Sources, or search your offline library."
+                    }
+                    allOnlineFailed -> {
+                        searchErrorIsNetwork = true
+                        searchError = "Network error: unable to reach enabled music sources. Check your connection and retry."
+                    }
+                    else -> {
+                        searchErrorIsNetwork = false
+                        searchError = "No results found for \"$trimmed\""
+                    }
                 }
             }
         }
     }
 
+    /** Loads the next page of YouTube Music continuation and/or JioSaavn search results. */
+    fun loadMoreSearchResults() {
+        if (!hasMoreSearch || isSearching || isLoadingMoreSearch) return
+        val gen = searchGeneration
+        val query = activeSearchQuery
+        val netQuery = activeNetworkQuery.ifBlank { query }
+        val ytToken = ytContinuationToken
+        val fetchJio = jioHasMore
+        val nextJioPage = jioSearchPage + 1
+        if (ytToken == null && !fetchJio) {
+            hasMoreSearch = false
+            return
+        }
+        isLoadingMoreSearch = true
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            val (saavnNext, ytNext) = coroutineScope {
+                val s = async {
+                    if (fetchJio) {
+                        runCatching { JioSaavnNetworkClient.searchSongsPage(netQuery, 25, page = nextJioPage) }
+                            .getOrElse { SaavnSearchPage(emptyList(), hasMore = false, success = false) }
+                    } else null
+                }
+                val y = async {
+                    if (!ytToken.isNullOrBlank()) {
+                        runCatching { YouTubeMusicClient.searchContinuation(ytToken, limit = 25) }
+                            .getOrElse { YouTubeSearchPage(emptyList(), null, success = false) }
+                    } else null
+                }
+                s.await() to y.await()
+            }
+            if (gen != searchGeneration) return@launch
+
+            if (saavnNext != null) {
+                if (saavnNext.success) {
+                    jioSearchPage = nextJioPage
+                    jioHasMore = saavnNext.hasMore
+                    val existingKeys = searchSongs.map { it.stableKey }.toSet()
+                    val existingDisp = searchSongs.map { MusicSearchIntelligence.searchDisplayKey(it) }.toSet()
+                    val more = MusicSearchIntelligence.rankProviderResults(
+                        MusicHiddenTracksStore.filterVisible(saavnNext.tracks),
+                        searchSuggestionUsed ?: query
+                    ).filterNot { it.stableKey in existingKeys || MusicSearchIntelligence.searchDisplayKey(it) in existingDisp }
+                    if (more.isNotEmpty()) searchSongs = searchSongs + more
+                } else {
+                    jioHasMore = false
+                }
+            }
+            if (ytNext != null) {
+                ytContinuationToken = if (ytNext.success) ytNext.continuation else null
+                if (ytNext.success) {
+                    val existingKeys = searchStream.map { it.stableKey }.toSet()
+                    val existingDisp = searchStream.map { MusicSearchIntelligence.searchDisplayKey(it) }.toSet()
+                    val more = MusicSearchIntelligence.rankProviderResults(
+                        MusicHiddenTracksStore.filterVisible(ytNext.tracks),
+                        searchSuggestionUsed ?: query
+                    ).filterNot { it.stableKey in existingKeys || MusicSearchIntelligence.searchDisplayKey(it) in existingDisp }
+                    if (more.isNotEmpty()) searchStream = searchStream + more
+                }
+            }
+            hasMoreSearch = ytContinuationToken != null || jioHasMore
+            isLoadingMoreSearch = false
+        }
+    }
+
     private data class SearchBundle(
-        val songs: List<MusicTrack>,
+        val songsPage: SaavnSearchPage,
         val artists: List<MusicArtist>,
         val albums: List<MusicPlaylist>,
         val playlists: List<MusicPlaylist>,
         val stations: List<RadioStation>,
-        val stream: List<MusicTrack>
+        val ytPage: YouTubeSearchPage,
+        val ytVideosPage: YouTubeSearchPage = YouTubeSearchPage(emptyList(), null, success = true)
     )
 
     fun removeRecentMusicSearch(term: String) {
@@ -596,21 +877,86 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (track.isRadioStream) return
         viewModelScope.launch(Dispatchers.IO) {
             val exists = likedTracks.value.any { it.trackKey == track.stableKey }
-            if (exists) musicDao.unlikeTrack(track.stableKey)
-            else musicDao.likeTrack(
-                MusicLikedTrackEntity(
-                    trackKey = track.stableKey,
-                    source = track.source.id,
-                    rawId = track.id,
-                    title = track.title,
-                    artist = track.artist,
-                    album = track.album,
-                    albumId = track.albumId,
-                    artistId = track.artistId,
-                    artworkUrl = track.artworkUrl,
-                    durationSec = track.durationSec
+            if (exists) {
+                musicDao.unlikeTrack(track.stableKey)
+            } else {
+                musicDao.likeTrack(
+                    MusicLikedTrackEntity(
+                        trackKey = track.stableKey,
+                        source = track.source.id,
+                        rawId = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        albumId = track.albumId,
+                        artistId = track.artistId,
+                        artworkUrl = track.artworkUrl,
+                        durationSec = track.durationSec
+                    )
                 )
-            )
+                if (MusicPreferences.smartDownloadLiked && track.source.supportsOfflineDownload) {
+                    runCatching {
+                        MusicDownloadEngine.enqueueBatch(
+                            appCtx,
+                            listOf(track),
+                            MusicPreferences.downloadQuality,
+                            "Liked Songs"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Merges signed-in YouTube Music Liked Songs into CineVault's local Liked Songs library. */
+    fun syncSignedInYouTubeLikedSongs() {
+        if (!YouTubeMusicAuth.isSignedIn) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ytLiked = runCatching { YouTubeMusicClient.getSignedInLikedSongs(limit = 50) }.getOrDefault(emptyList())
+            if (ytLiked.isEmpty()) return@launch
+            val added = mutableListOf<MusicTrack>()
+            ytLiked.forEach { track ->
+                // Check Room directly instead of a lazy StateFlow that may still be empty at startup.
+                if (musicDao.countLikedTrack(track.stableKey) == 0) {
+                    musicDao.likeTrack(
+                        MusicLikedTrackEntity(
+                            trackKey = track.stableKey,
+                            source = track.source.id,
+                            rawId = track.id,
+                            title = track.title,
+                            artist = track.artist,
+                            album = track.album,
+                            albumId = track.albumId,
+                            artistId = track.artistId,
+                            artworkUrl = track.artworkUrl,
+                            durationSec = track.durationSec
+                        )
+                    )
+                    added.add(track)
+                }
+            }
+            if (added.isNotEmpty() && MusicPreferences.smartDownloadLiked) {
+                runCatching {
+                    MusicDownloadEngine.enqueueBatch(
+                        appCtx,
+                        added,
+                        MusicPreferences.downloadQuality,
+                        "Liked Songs"
+                    )
+                }
+            }
+        }
+    }
+
+    /** Plays a signed-in YouTube Music Mix playlist card by loading its tracks on demand. */
+    fun playYouTubeMix(context: android.content.Context, mix: ForYouMix) {
+        if (mix.ytPlaylistId.isBlank()) return
+        viewModelScope.launch {
+            val tracks = runCatching { YouTubeMusicClient.getPlaylistTracks(mix.ytPlaylistId, limit = 30) }
+                .getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) {
+                MusicPlayerController.playTrack(context, tracks.first(), tracks, mix.title)
+            }
         }
     }
 
@@ -1068,7 +1414,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             id = "daily_${language.lowercase()}",
             title = "Daily mix · $displayLang",
             subtitle = if (sourceJio) "Trending in $displayLang on JioSaavn" else "From YouTube Music search",
-            tracks = distinct
+            tracks = distinct,
+            source = if (sourceJio) MusicSource.JIOSAAVN else MusicSource.YTMUSIC
         )
     }
 
@@ -1089,7 +1436,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             id = "mood_chill_${language.lowercase()}",
             title = "Mood mix · Chill",
             subtitle = if (sourceJio) "Chill $language songs on JioSaavn" else "Chill $language songs on YouTube Music",
-            tracks = distinct
+            tracks = distinct,
+            source = if (sourceJio) MusicSource.JIOSAAVN else MusicSource.YTMUSIC
         )
     }
 
@@ -1111,7 +1459,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             title = "$artist mix",
             subtitle = "Artist radio · ${if (sourceJio) "JioSaavn" else "YouTube Music"}",
             tracks = distinct,
-            radioSeed = seed
+            radioSeed = seed,
+            source = if (sourceJio) MusicSource.JIOSAAVN else MusicSource.YTMUSIC
         )
     }
 
@@ -1127,7 +1476,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             id = "fresh_yt_${language.lowercase()}",
             title = "Fresh picks · $displayLang",
             subtitle = "New $displayLang hits on YouTube Music",
-            tracks = tracks
+            tracks = tracks,
+            source = MusicSource.YTMUSIC
         )
     }
 
@@ -1183,11 +1533,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         if (jioOn || ytOn) {
             coroutineScope {
+                val ytMixCardsDeferred = if (ytOn && YouTubeMusicAuth.isSignedIn) {
+                    async { safeRadioFetch { YouTubeMusicClient.getSignedInMixPlaylists(limit = 6) }.orEmpty() }
+                } else null
                 val dailyDeferred = async { fetchDailyMix(primaryLang, jioOn, ytOn) }
                 val moodDeferred = async { fetchMoodMix(primaryLang, jioOn, ytOn) }
                 val artistDeferred = artists.map { name -> async { fetchArtistMix(name, jioOn, ytOn) } }
                 val freshDeferred = if (ytOn) async { fetchFreshYtMix(primaryLang) } else null
+                val ytMixCards = ytMixCardsDeferred?.await().orEmpty()
+                val ytAccountMixes = ytMixCards.map { card ->
+                    ForYouMix(
+                        id = "yt_mix_${card.playlistId}",
+                        title = card.title,
+                        subtitle = card.subtitle,
+                        source = MusicSource.YTMUSIC,
+                        artworkUrl = card.artworkUrl,
+                        ytPlaylistId = card.playlistId
+                    )
+                }
                 val onlineMixes = buildList {
+                    addAll(ytAccountMixes)
                     dailyDeferred.await()?.let(::add)
                     artistDeferred.forEach { d -> d.await()?.let(::add) }
                     moodDeferred.await()?.let(::add)

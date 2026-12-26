@@ -57,7 +57,7 @@ object YouTubeMediaTransport {
     const val ANDROID_UA =
         "com.google.android.youtube/21.26.364 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip"
     const val VISIONOS_UA =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        "com.google.visionos.youtube/1.02 (RealityDevice14,1; U; CPU visionOS 2_0 like Mac OS X;)"
     const val TVHTML5_UA =
         "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15"
 
@@ -66,13 +66,25 @@ object YouTubeMediaTransport {
         return host.endsWith("googlevideo.com")
     }
 
+    fun isHlsUrl(url: String): Boolean =
+        url.contains(".m3u8", ignoreCase = true) ||
+            url.contains("/api/manifest/hls_", ignoreCase = true) ||
+            url.contains("/hls_playlist/", ignoreCase = true)
+
+    fun isChunkedGoogleVideo(url: String): Boolean =
+        isGoogleVideo(url) &&
+            !isHlsUrl(url) &&
+            !url.contains("/hls_chunk_host/", ignoreCase = true) &&
+            !url.contains("/sq/", ignoreCase = true)
+
     /** Returns the headers required to fetch media bytes from [url]. */
     fun headersFor(url: String): Map<String, String> {
         val parsed = url.toHttpUrlOrNull() ?: return mapOf("User-Agent" to MusicHttpClient.USER_AGENT)
         if (!parsed.host.lowercase(Locale.ROOT).endsWith("googlevideo.com")) {
             return mapOf("User-Agent" to MusicHttpClient.USER_AGENT)
         }
-        val client = parsed.queryParameter("c")?.uppercase(Locale.ROOT) ?: return mapOf("User-Agent" to IOS_UA)
+        val client = parsed.queryParameter("c")?.uppercase(Locale.ROOT)
+            ?: return mapOf("User-Agent" to if (isHlsUrl(url) || url.contains("/sq/", true)) VISIONOS_UA else IOS_UA)
         val version = parsed.queryParameter("cver").orEmpty()
         val ua: String
         val origin: String?
@@ -237,7 +249,7 @@ class OkHttpRangeDataSource(
         transferInitializing(dataSpec)
 
         val urlStr = dataSpec.uri.toString()
-        chunked = YouTubeMediaTransport.isGoogleVideo(urlStr)
+        chunked = YouTubeMediaTransport.isChunkedGoogleVideo(urlStr)
         val clen = if (chunked) {
             dataSpec.uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
         } else null

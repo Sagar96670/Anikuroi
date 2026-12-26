@@ -3,6 +3,7 @@ package com.example.data.network
 import com.example.data.model.LrcLine
 import com.example.data.model.LrcWord
 import com.example.data.model.MusicLyrics
+import com.example.music.MusicMatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -32,51 +33,78 @@ object LrcLibClient {
                     .replace(Regex("""\s*\([^)]*(official|video|audio|lyrics|remaster|feat)[^)]*\)""", RegexOption.IGNORE_CASE), "")
                     .replace(Regex("""\s*\|.*"""), "")
                     .trim()
-                val cleanArtist = artistName.substringBefore(",").substringBefore("&").substringBefore("·").trim()
+                val wantArtists = MusicMatching.artistTokens(artistName)
+                val fullArtistQuery = artistName
+                    .replace(Regex("""\s*\([^)]*\)"""), "")
+                    .trim()
+                val primaryArtist = artistName.substringBefore(",").substringBefore("&").substringBefore("·").trim()
+                val artistQueries = listOf(fullArtistQuery, primaryArtist)
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.lowercase() }
 
-                val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
-                    .addQueryParameter("track_name", cleanTitle.ifBlank { trackName })
-                    .apply { if (cleanArtist.isNotBlank()) addQueryParameter("artist_name", cleanArtist) }
-                    .build()
+                for (artistQuery in artistQueries) {
+                    val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
+                        .addQueryParameter("track_name", cleanTitle.ifBlank { trackName })
+                        .addQueryParameter("artist_name", artistQuery)
+                        .build()
 
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MusicHttpClient.USER_AGENT)
-                    .build()
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", MusicHttpClient.USER_AGENT)
+                        .build()
 
-                MusicHttpClient.client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext null
-                    val body = resp.body?.string() ?: return@withContext null
-                    val arr = JSONArray(body)
-                    if (arr.length() == 0) return@withContext null
+                    val found = MusicHttpClient.client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val body = resp.body?.string() ?: return@use null
+                        val arr = JSONArray(body)
+                        if (arr.length() == 0) return@use null
 
-                    // Prefer closest duration match when duration is known, and prefer synced over plain.
-                    var bestSynced: MusicLyrics? = null
-                    var bestSyncedDelta = Long.MAX_VALUE
-                    var bestPlain: MusicLyrics? = null
+                        // Prefer closest duration match when duration is known, and prefer synced over plain.
+                        // Enforce strict artist compatibility for collaborations (e.g. "Tesher, Jason Derulo")
+                        // so solo/different-language lyrics are never substituted.
+                        var bestSynced: MusicLyrics? = null
+                        var bestSyncedDelta = Long.MAX_VALUE
+                        var bestPlain: MusicLyrics? = null
+                        var bestPlainDelta = Long.MAX_VALUE
 
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val synced = obj.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-                        val plain = obj.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-                        val itemDur = obj.optDouble("duration", -1.0).toLong()
-                        val delta = if (durationSec > 0 && itemDur > 0) kotlin.math.abs(itemDur - durationSec) else 0L
-                        if (synced != null) {
-                            val lines = parseLrc(synced)
-                            if (lines.isNotEmpty() && delta < bestSyncedDelta) {
-                                bestSyncedDelta = delta
-                                bestSynced = MusicLyrics(
-                                    plainText = plain ?: lines.joinToString("\n") { it.text },
-                                    syncedLines = lines,
-                                    sourceLabel = "LRCLIB"
-                                )
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val itemArtist = obj.optString("artistName", "")
+                            if (wantArtists.size >= 2 && itemArtist.isNotBlank() &&
+                                !MusicMatching.strictArtistsCompatible(artistName, itemArtist)
+                            ) {
+                                continue
                             }
-                        } else if (plain != null && bestPlain == null) {
-                            bestPlain = MusicLyrics(plainText = plain, sourceLabel = "LRCLIB")
+                            if (wantArtists.size == 1 && itemArtist.isNotBlank() &&
+                                !MusicMatching.sharesArtist(artistName, itemArtist)
+                            ) {
+                                continue
+                            }
+                            val synced = obj.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+                            val plain = obj.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+                            val itemDur = obj.optDouble("duration", -1.0).toLong()
+                            val delta = if (durationSec > 0 && itemDur > 0) kotlin.math.abs(itemDur - durationSec) else 0L
+                            if (durationSec > 0 && itemDur > 0 && delta > 20L) continue
+                            if (synced != null) {
+                                val lines = parseLrc(synced)
+                                if (lines.isNotEmpty() && delta < bestSyncedDelta) {
+                                    bestSyncedDelta = delta
+                                    bestSynced = MusicLyrics(
+                                        plainText = plain ?: lines.joinToString("\n") { it.text },
+                                        syncedLines = lines,
+                                        sourceLabel = "LRCLIB"
+                                    )
+                                }
+                            } else if (plain != null && delta < bestPlainDelta) {
+                                bestPlainDelta = delta
+                                bestPlain = MusicLyrics(plainText = plain, sourceLabel = "LRCLIB")
+                            }
                         }
+                        bestSynced ?: bestPlain
                     }
-                    return@withContext bestSynced ?: bestPlain
+                    if (found != null) return@withContext found
                 }
+                return@withContext null
             } catch (_: Exception) {
                 null
             }

@@ -103,6 +103,12 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
     @Volatile
     private var webBearerExpiresAt: Long = 0L
 
+    @Volatile
+    private var tvGuestToken: String? = null
+
+    @Volatile
+    private var tvGuestTokenExpiresAt: Long = 0L
+
     private val webDetailPathCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val responseCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
@@ -275,6 +281,23 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                 if (path == "/cast-proxy") {
                     handleCastProxy(socket, method, query, headersMap)
+
+                    return@withContext
+
+                }
+
+                // CASTLE 1080p playlists built in memory (segment paths rewritten to /1080/).
+                if (path.startsWith("/castle-playlist/")) {
+                    val token = path.removePrefix("/castle-playlist/").substringBefore(".")
+                    val bytes = com.example.data.castle.CastleNetworkClient.castlePlaylistBytes(token)
+
+                    if (bytes != null) {
+                        sendResponse(socket, 200, String(bytes, Charsets.UTF_8), "application/vnd.apple.mpegurl")
+
+                    } else {
+                        sendResponse(socket, 404, "Playlist not found", "text/plain; charset=utf-8")
+
+                    }
 
                     return@withContext
 
@@ -2002,7 +2025,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         var webCaptions: List<MovieBoxWebCaption> = emptyList()
 
-                        if (webPlay != null) {
+                        if (webPlay != null && webPlay.streams.isNotEmpty()) {
 
                             webCaptions = webPlay.captions
 
@@ -2033,6 +2056,19 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                             Log.i("LocalMovieBoxServer", "Web playback resolved for $finalSubjectId: ${streams.size} stream(s), restricted=${webPlay.restricted}")
 
                         } else {
+
+                        if (webPlay != null) webCaptions = webPlay.captions
+
+                        // TV BFF fallback: recovers full-length streams when the mobile/web endpoints
+                        // only answer with the 23-second anti-piracy placeholder.
+
+                        streams = tryResolveTvPlayback(
+                            finalSubjectId,
+                            if (isMovie) 0 else (resSe?.toIntOrNull() ?: 1),
+                            if (isMovie) 0 else (resEp?.toIntOrNull() ?: 1)
+                        )
+
+                        if (streams.isEmpty()) {
 
                         val rawResponse = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/play-info/v2", params)
 
@@ -2314,6 +2350,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                             } catch (e: Exception) {
                                 Log.w("LocalMovieBoxServer", "UGC bypass failed: ${e.message}")
                             }
+                        }
+
                         }
 
                         }
@@ -2830,7 +2868,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                     sUrl = if (decodedPath.endsWith("/")) "${decodedPath}index.m3u8" else "${decodedPath}/index.m3u8"
                                 } catch (_: Exception) {}
                             }
-                            val isDummy = sUrl.contains("macdn.aoneroom.com") || sUrl.contains("please_update") || sUrl.contains("update_app") || sUrl.contains("b164fbfb43")
+                            val isDummy = MovieBoxWebContract.isPlaceholderUrl(sUrl)
 
                             val resStr = st["resolutions"]?.toString() ?: ""
                             if (resStr.isNotEmpty()) {
@@ -3783,6 +3821,229 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         return null
 
+    }
+
+    private fun tvPrefs() = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
+
+    private fun tvRegion(): String =
+        tvPrefs().getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN"
+
+    /** Signed POST/GET to the MovieBox TV host (same signature scheme as the mobile API). */
+    private fun executeTvHttp(
+        method: String,
+        endpoint: String,
+        queryParams: Map<String, String>,
+        bodyString: String,
+        token: String?,
+        retryOnAuth: Boolean = true
+    ): String {
+        val prefs = tvPrefs()
+        val region = tvRegion()
+        val spCode = prefs.getString("sp_code", "")?.takeIf { it.isNotEmpty() } ?: "404"
+        val timezone = when (region) {
+            "US" -> "America/New_York"
+            "BR" -> "America/Sao_Paulo"
+            "RU" -> "Europe/Moscow"
+            "FR" -> "Europe/Paris"
+            "BE" -> "Europe/Brussels"
+            "IT" -> "Europe/Rome"
+            else -> "Asia/Kolkata"
+        }
+        val urlBuilder = (MovieBoxTvContract.HOST + endpoint).toHttpUrl().newBuilder()
+        if (!queryParams.containsKey("host")) urlBuilder.addQueryParameter("host", MovieBoxTvContract.HOST_NAME)
+        queryParams.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+        val httpUrl = urlBuilder.build()
+        val sortedQuery = httpUrl.queryParameterNames.sorted().joinToString("&") { name ->
+            "$name=${httpUrl.queryParameter(name) ?: ""}"
+        }
+        val timestamp = System.currentTimeMillis().toString()
+        val clientToken = "$timestamp,${md5(timestamp.reversed())}"
+        var bodyLen = ""
+        var bodyHash = ""
+        if (bodyString.isNotEmpty()) {
+            val bytes = bodyString.toByteArray(Charsets.UTF_8)
+            bodyLen = bytes.size.toString()
+            bodyHash = md5Bytes(bytes.copyOfRange(0, minOf(bytes.size, 102400)))
+        }
+        val canonicalPath = httpUrl.encodedPath + if (sortedQuery.isNotEmpty()) "?$sortedQuery" else ""
+        val canonical = "$method\napplication/json\napplication/json;charset=UTF-8\n$bodyLen\n$timestamp\n$bodyHash\n$canonicalPath"
+        val keyStr = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O"
+        val keyBytes = try { Base64.decode(keyStr, Base64.DEFAULT) } catch (_: Exception) { keyStr.toByteArray() }
+        val sig = Base64.encodeToString(hmacMd5(keyBytes, canonical.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        val lang = when (region) {
+            "BR" -> "pt"
+            "RU" -> "ru"
+            "FR", "BE" -> "fr"
+            "IT" -> "it"
+            else -> "en"
+        }
+        val acceptLanguage = when (region) {
+            "IN" -> "en-IN,hi-IN;q=0.9,en;q=0.8"
+            "US" -> "en-US,en;q=0.9"
+            "BR" -> "pt-BR,pt;q=0.9,en;q=0.8"
+            "RU" -> "ru-RU,ru;q=0.9,en;q=0.8"
+            "FR" -> "fr-FR,fr;q=0.9,en;q=0.8"
+            "BE" -> "fr-BE,nl-BE,en;q=0.8"
+            "IT" -> "it-IT,it;q=0.9,en;q=0.8"
+            else -> "en-US,en;q=0.9"
+        }
+        val clientInfoJson = toJsonString(mapOf(
+            "package_name" to "com.community.oneroom",
+            "version_name" to "4.0.03.0930.03",
+            "version_code" to 50020132,
+            "os" to "android",
+            "os_version" to "14",
+            "install_ch" to "ps",
+            "device_id" to getDeviceId(),
+            "install_store" to "ps",
+            "gaid" to "",
+            "brand" to "Google",
+            "model" to "Pixel 7",
+            "system_language" to lang,
+            "net" to "wifi",
+            "region" to region,
+            "timezone" to timezone,
+            "sp_code" to spCode
+        ))
+        val mediaType = "application/json;charset=UTF-8".toMediaTypeOrNull()
+        val requestBody = if (method == "POST" || method == "PUT") RequestBody.create(mediaType, bodyString) else null
+        val reqBuilder = Request.Builder()
+            .url(httpUrl)
+            .header("User-Agent", "MovieBox/4.0.03.0930.03 (Android 14; Pixel 7)")
+            .header("Accept", "application/json")
+            .header("Accept-Language", acceptLanguage)
+            .header("Content-Type", "application/json;charset=UTF-8")
+            .header("X-Sign-Version", "2.0")
+            .header("appid", "4U01pxRu278GqCZKY9")
+            .header("region", region)
+            .header("lang", lang)
+            .header("os", "android")
+            .header("X-Timestamp", timestamp)
+            .header("Referer", MovieBoxTvContract.HOST + "/")
+            .header("X-Client-Token", clientToken)
+            .header("x-tr-signature", "$timestamp|2|$sig")
+            .header("X-Play-Mode", "2")
+            .header("X-Client-Info", clientInfoJson)
+        if (!token.isNullOrEmpty()) {
+            reqBuilder.header("Authorization", "Bearer $token")
+            reqBuilder.header("X-Client-Status", "0")
+        } else {
+            reqBuilder.header("X-Client-Status", "1")
+        }
+        reqBuilder.method(method, requestBody)
+        val builtRequest = reqBuilder.build()
+        okHttpClient.newCall(builtRequest).execute().use { response ->
+            val body = response.body?.string() ?: ""
+            val authFailed = response.code == 401 || response.code == 441 ||
+                body.contains("JWT token has expired") ||
+                body.contains("\"code\":401") || body.contains("\"code\": 401") ||
+                body.contains("\"code\":441") || body.contains("\"code\": 441")
+            if (authFailed && retryOnAuth && endpoint != MovieBoxTvContract.LOGIN_PATH) {
+                tvGuestToken = null
+                val fresh = tvVisitorToken(forceNew = true) ?: return ""
+                val retryRequest = builtRequest.newBuilder()
+                    .header("Authorization", "Bearer $fresh")
+                    .header("X-Client-Status", "0")
+                    .build()
+                okHttpClient.newCall(retryRequest).execute().use { retryResponse ->
+                    return retryResponse.body?.string() ?: ""
+                }
+            }
+            return body
+        }
+    }
+
+    private fun tvVisitorToken(forceNew: Boolean = false): String? {
+        val prefs = tvPrefs()
+        val cacheKey = "tv_visitor_token_${tvRegion()}"
+        val now = System.currentTimeMillis()
+        if (!forceNew) {
+            val cached = tvGuestToken
+            if (!cached.isNullOrEmpty() && now < tvGuestTokenExpiresAt) return cached
+            val stored = prefs.getString(cacheKey, null)
+            if (!stored.isNullOrEmpty() && !isTokenExpired(stored)) {
+                tvGuestToken = stored
+                tvGuestTokenExpiresAt = now + 30 * 60 * 1000L
+                return stored
+            }
+        }
+        return try {
+            val devId = getDeviceId()
+            val payload = toJsonString(mapOf("device_id" to devId, "deviceId" to devId))
+            val raw = executeTvHttp("POST", MovieBoxTvContract.LOGIN_PATH, emptyMap(), payload, token = null)
+            val map = parseJsonToMap(raw)
+            val data = map["data"] as? Map<String, Any?>
+            val token = (data?.get("token") ?: data?.get("accessToken"))?.toString()?.takeIf { it.isNotBlank() }
+            if (token != null) {
+                tvGuestToken = token
+                tvGuestTokenExpiresAt = now + 30 * 60 * 1000L
+                prefs.edit().putString(cacheKey, token).apply()
+                Log.i("LocalMovieBoxServer", "TV visitor token acquired")
+            } else {
+                Log.w("LocalMovieBoxServer", "TV visitor-login returned no token: ${map["message"] ?: map["msg"] ?: "unknown"}")
+            }
+            token
+        } catch (e: Exception) {
+            Log.w("LocalMovieBoxServer", "TV visitor-login failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun makeTvRequest(
+        method: String,
+        endpoint: String,
+        queryParams: Map<String, String>,
+        bodyString: String = ""
+    ): String {
+        return try {
+            val token = tvVisitorToken() ?: return ""
+            executeTvHttp(method, endpoint, queryParams, bodyString, token)
+        } catch (e: Exception) {
+            Log.w("LocalMovieBoxServer", "TV request $endpoint failed: ${e.message}")
+            ""
+        }
+    }
+
+    /**
+     * Resolves full-length streams from the MovieBox TV endpoint. Used when the web/mobile
+     * endpoints return only the 23-second placeholder or no streams at all. Stream URLs from
+     * this CDN must not carry the web Referer (it answers HTTP 429), so signCookie stays empty.
+     */
+    private fun tryResolveTvPlayback(subjectId: String, season: Int, episode: Int): List<Map<String, Any?>> {
+        if (subjectId.isBlank()) return emptyList()
+        return try {
+            val se = season.coerceAtLeast(0)
+            val ep = episode.coerceAtLeast(0)
+            val raw = makeTvRequest("GET", MovieBoxTvContract.PLAY_PATH, MovieBoxTvContract.buildPlayQuery(subjectId, se, ep))
+            if (raw.isBlank()) {
+                Log.w("LocalMovieBoxServer", "TV playback returned no response for $subjectId S$se" + "E$ep")
+                return emptyList()
+            }
+            val root = org.json.JSONObject(raw)
+            val parsed = MovieBoxTvContract.parsePlay(root, se, ep)
+            if (parsed.isEmpty()) {
+                Log.i("LocalMovieBoxServer", "TV playback has no full stream for $subjectId S$se" + "E$ep (code=${root.opt("code")})")
+                return emptyList()
+            }
+            Log.i("LocalMovieBoxServer", "TV playback resolved for $subjectId S$se" + "E$ep: ${parsed.size} full stream(s)")
+            parsed.map { s ->
+                mapOf(
+                    "quality" to s.quality,
+                    "url" to s.url,
+                    "resolutions" to (if (s.resolution > 0) s.resolution.toString() else ""),
+                    "resolution" to s.resolution,
+                    "size" to "",
+                    "signCookie" to "",
+                    "id" to s.resourceId,
+                    "resourceId" to s.resourceId,
+                    "codecName" to s.codec,
+                    "duration" to s.durationSeconds
+                )
+            }
+        } catch (e: Exception) {
+            Log.w("LocalMovieBoxServer", "TV playback failed for $subjectId: ${e.message}")
+            emptyList()
+        }
     }
 
     private fun tryResolveWebPlayback(

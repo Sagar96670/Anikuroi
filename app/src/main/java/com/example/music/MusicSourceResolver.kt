@@ -188,17 +188,23 @@ object MusicSourceResolver {
     }
 
     private suspend fun findJioMatch(track: MusicTrack, target: MusicMatching.Target): MusicTrack? {
-        val artist = MusicMatching.primaryArtist(track.artist)
-        val query = listOf(track.title, artist).filter { it.isNotBlank() }.joinToString(" ")
-        if (query.isBlank()) return null
-        val candidates = JioSaavnNetworkClient.searchSongs(query, limit = 10)
-        MusicMatching.bestMatch(candidates, target)?.let { return it }
-        // A display title may include credits absent from JioSaavn. On a broader
-        // search require a shared artist as well as version and duration checks.
-        val title = MusicMatching.normalizeTitle(track.title)
-        if (artist.isBlank() || title.isBlank() || title.equals(query, true)) return null
-        val byTitle = JioSaavnNetworkClient.searchSongs(title, limit = 10)
-            .filter { MusicMatching.sharesArtist(track.artist, it.artist) }
-        return MusicMatching.bestMatch(byTitle, target, threshold = .90)
+        val cleanTitle = MusicMatching.normalizeTitle(track.title)
+        val allArtists = MusicMatching.artistTokens(track.artist).take(3).joinToString(" ")
+        val primary = MusicMatching.primaryArtist(track.artist)
+        val fullQuery = listOf(cleanTitle.ifBlank { track.title }, allArtists.ifBlank { primary })
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        if (fullQuery.isBlank()) return null
+
+        // Strict cross-source matching: never substitute a solo/Punjabi/different-language
+        // recording for a collaboration like "Jalebi Baby (Tesher x Jason Derulo)".
+        // If JioSaavn lacks the exact recording, return null so YouTube Music plays it directly.
+        val candidates = JioSaavnNetworkClient.searchSongs(fullQuery, limit = 12)
+        MusicMatching.bestStrictMatch(candidates, target)?.let { return it }
+
+        val titleOnly = cleanTitle.ifBlank { MusicMatching.normalizeTitle(track.title) }
+        if (titleOnly.isBlank() || titleOnly.equals(fullQuery, true)) return null
+        val byTitle = JioSaavnNetworkClient.searchSongs(titleOnly, limit = 12)
+        return MusicMatching.bestStrictMatch(byTitle, target, threshold = 0.92)
     }
 }

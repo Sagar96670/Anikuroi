@@ -27,6 +27,10 @@ object MovieBoxWebContract {
     private val DUMMY_MARKERS = listOf(
         "macdn.aoneroom.com",
         "b164fbfb4347792950bdfbfb563d39d9",
+        "1c7de0bd3393702d9191801f15f88f8d",
+        "9a0461bc39da389663bf3dbb17091d3f",
+        "80da52722ee7de7a4303290af6783424",
+        "notice.mp4",
         "please_update",
         "update_app",
     )
@@ -300,3 +304,180 @@ data class MovieBoxWebPlay(
     val captions: List<MovieBoxWebCaption>,
     val restricted: Boolean = false,
 )
+
+/** One real full-length file returned by the MovieBox TV endpoint. */
+data class MovieBoxTvStream(
+    val url: String,
+    val quality: String,
+    val resolution: Int,
+    val durationSeconds: Int,
+    val resourceId: String,
+    val codec: String,
+)
+
+/**
+ * MovieBox TV BFF playback contract (`/wefeed-tv-bff/subject/play-info/v2`).
+ *
+ * When the mobile and public web endpoints answer with the 23-second anti-piracy placeholder, the
+ * TV endpoint still returns full-length files in `data.resources` (and `data.streams`).
+ *
+ * With `isVip=true&vipLevel=2` the TV API returns the real high-resolution files for a guest
+ * session (no account): separate 1080p and 2160p URLs, verified live at 1920x1080/3840x2160.
+ * Without those parameters the API repeats the 480p URL under the 1080p/2160p labels, so the
+ * parser keeps only the lowest label per URL. That fallback rule stays, so a quality option is
+ * never shown when its URL is the same file as a lower quality.
+ *
+ * The TV API also lists HEVC DASH `.mpd` streams in `data.streams` (for example
+ * `sbcdn8.hakunaymatata.com/dash/.../index_web.mpd`). Those URLs answer HTTP 403 on the CDN
+ * for every checked title, while the H.264 MP4 files in `data.resources` answer 206 and have
+ * the real resolution. The parser skips `.mpd`/`/dash/` URLs so the player never picks a
+ * 403 link over a working MP4.
+ */
+object MovieBoxTvContract {
+    const val HOST = "https://tv.aoneroom.com"
+    const val HOST_NAME = "tv.aoneroom.com"
+    const val LOGIN_PATH = "/wefeed-tv-bff/user/visitor-login"
+    const val PLAY_PATH = "/wefeed-tv-bff/subject/play-info/v2"
+    const val VIP_LEVEL = "2"
+
+    fun buildPlayQuery(subjectId: String, season: Int, episode: Int, host: String = HOST_NAME): Map<String, String> =
+        mapOf(
+            "subjectId" to subjectId,
+            "se" to season.coerceAtLeast(0).toString(),
+            "ep" to episode.coerceAtLeast(0).toString(),
+            "host" to host,
+            "isVip" to "true",
+            "vipLevel" to VIP_LEVEL,
+        )
+
+    fun parsePlay(root: JSONObject, season: Int = 0, episode: Int = 0): List<MovieBoxTvStream> {
+        if (root.has("code")) {
+            val code = root.opt("code")?.toString()?.toIntOrNull()
+            if (code != null && code != 0 && code != 200) return emptyList()
+        }
+        val data = root.optJSONObject("data") ?: return emptyList()
+        if (data.has("hasResource") && !data.optBoolean("hasResource", true)) return emptyList()
+        if (flagTrue(data, "limited") || flagTrue(data, "vipLocked") ||
+            flagTrue(data, "permissionDenied") || flagTrue(data, "inBlacklist")
+        ) return emptyList()
+
+        val items = mutableListOf<JSONObject>()
+        for (key in listOf("streams", "resources")) {
+            val array = data.optJSONArray(key) ?: continue
+            for (i in 0 until array.length()) array.optJSONObject(i)?.let { items.add(it) }
+        }
+
+        val byUrl = LinkedHashMap<String, MovieBoxTvStream>()
+        for (item in items) {
+            if (flagTrue(item, "vipLocked") || flagTrue(item, "drm") ||
+                flagTrue(item, "permissionDenied") || flagTrue(item, "inBlacklist") || hasDrm(item.opt("drm"))
+            ) continue
+            if (episodeMismatch(item, season, episode)) continue
+            val url = (str(item, "url") ?: str(item, "playUrl") ?: str(item, "src") ?: str(item, "videoUrl"))
+                ?.trim().orEmpty()
+            if (!MovieBoxWebContract.isHttpsUrl(url) || MovieBoxWebContract.isPlaceholderUrl(url)) continue
+            if (isBrokenDashUrl(url)) continue
+            val resolution = resolutionOf(item) ?: 0
+            val stream = MovieBoxTvStream(
+                url = url,
+                quality = if (resolution > 0) "${resolution}p" else "Auto",
+                resolution = resolution,
+                durationSeconds = number(item, "duration") ?: 0,
+                resourceId = (str(item, "resourceId") ?: str(item, "id"))?.trim()?.takeIf { it.length <= 64 } ?: "",
+                codec = str(item, "codecName") ?: str(item, "codec") ?: "",
+            )
+            val previous = byUrl[url]
+            // If one URL is listed under two labels, keep the lowest label only.
+            if (previous == null) {
+                byUrl[url] = stream
+            } else if (resolution in 1..4320 && (previous.resolution <= 0 || resolution < previous.resolution)) {
+                // Same file labelled with several resolutions: keep the lowest, truthful label.
+                byUrl[url] = stream
+            }
+        }
+        return byUrl.values.sortedWith(compareByDescending<MovieBoxTvStream> { it.resolution })
+    }
+
+    /** TV `data.streams` HEVC DASH links answer HTTP 403; working files are MP4 resources. */
+    private fun isBrokenDashUrl(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return path.endsWith(".mpd") || path.contains("/dash/")
+    }
+
+    private fun str(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val value = obj.opt(key) ?: return null
+        if (value == JSONObject.NULL) return null
+        return value.toString()
+    }
+
+    private fun number(obj: JSONObject, vararg keys: String): Int? {
+        for (key in keys) {
+            if (!obj.has(key) || obj.isNull(key)) continue
+            val value = obj.opt(key) ?: continue
+            when (value) {
+                is Number -> return value.toInt()
+                is String -> value.trim().toDoubleOrNull()?.let { return it.toInt() }
+            }
+        }
+        return null
+    }
+
+    private fun resolutionOf(item: JSONObject): Int? {
+        for (key in listOf("resolution", "quality", "resolutions", "height", "definition")) {
+            if (!item.has(key) || item.isNull(key)) continue
+            val value = item.opt(key) ?: continue
+            val parsed = when (value) {
+                is Number -> value.toInt()
+                is JSONArray -> (0 until value.length()).mapNotNull { i ->
+                    value.opt(i)?.toString()?.let { resolutionFromText(it) }
+                }.filter { it in 1..4320 }.maxOrNull()
+                else -> {
+                    val raw = value.toString()
+                    if (raw.contains(',')) {
+                        raw.split(',').mapNotNull { resolutionFromText(it) }.filter { it in 1..4320 }.maxOrNull()
+                    } else resolutionFromText(raw)
+                }
+            }
+            if (parsed != null && parsed in 1..4320) return parsed
+        }
+        return null
+    }
+
+    private fun resolutionFromText(raw: String): Int? {
+        val digits = raw.filter { it.isDigit() }.take(4)
+        if (digits.isEmpty()) return null
+        return digits.toIntOrNull()
+    }
+
+    private fun flagTrue(obj: JSONObject, key: String): Boolean {
+        if (!obj.has(key) || obj.isNull(key)) return false
+        val value = obj.opt(key) ?: return false
+        return when (value) {
+            is Boolean -> value
+            is Number -> value.toInt() == 1
+            else -> value.toString().trim().equals("true", ignoreCase = true)
+        }
+    }
+
+    private fun hasDrm(value: Any?): Boolean {
+        if (value == null || value == JSONObject.NULL) return false
+        return when (value) {
+            is Boolean -> value
+            is String -> value.isNotEmpty()
+            else -> true
+        }
+    }
+
+    private fun episodeMismatch(item: JSONObject, season: Int, episode: Int): Boolean {
+        if (episode > 0) {
+            val ep = number(item, "episode", "episodeNumber", "ep")
+            if (ep != null && ep != episode) return true
+        }
+        if (season > 0) {
+            val se = number(item, "season", "seasonNumber", "se")
+            if (se != null && se != season) return true
+        }
+        return false
+    }
+}

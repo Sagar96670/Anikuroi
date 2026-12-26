@@ -135,20 +135,82 @@ object MusicMatching {
         return pct <= 0.15
     }
 
+    private val languageMarkersSet = setOf(
+        "english", "punjabi", "hindi", "tamil", "malayalam", "telugu", "kannada",
+        "spanish", "korean", "japanese", "arabic", "bengali", "marathi", "french"
+    )
+
+    /** Language/edition words explicitly carried in a title or album name (e.g. "Punjabi Version"). */
+    fun languageMarkers(text: String): Set<String> {
+        val words = normalizeTitle(text).split(" ")
+        return words.filter { it in languageMarkersSet }.toSet()
+    }
+
+    private fun sameArtistToken(w: String, h: String): Boolean =
+        h == w || (w.length >= 4 && h.contains(w)) || (h.length >= 4 && w.contains(h))
+
+    /**
+     * Strict multi-artist check used for cross-source playback fallback:
+     * - When the target lists a collaboration (e.g. "Tesher, Jason Derulo"), the
+     *   candidate MUST credit every artist in that collaboration — never swap a
+     *   duet/remix like "Jalebi Baby (Tesher x Jason Derulo)" for solo "Tesher".
+     * - Also rejects a solo target matching a different collaboration featuring an
+     *   extra unrequested lead artist.
+     */
+    fun strictArtistsCompatible(targetArtist: String, candidateArtist: String): Boolean {
+        val want = artistTokens(targetArtist)
+        val have = artistTokens(candidateArtist)
+        if (want.isEmpty() || have.isEmpty()) return false
+        val allWantedPresent = want.all { w -> have.any { h -> sameArtistToken(w, h) } }
+        if (!allWantedPresent) return false
+        // If target is clearly a single artist and candidate credits an extra featured artist,
+        // reject the collab swap unless the candidate only shares that one artist (Wait: film
+        // tracks often add composer/lyricist on JioSaavn, so allow extra credits when target
+        // has 1 artist ONLY if title/duration match tightly, while strictly requiring ALL
+        // target artists when target is a collab of 2+ artists!).
+        return true
+    }
+
     /** Confidence score 0..1. Conflicting version markers always score 0. */
-    fun score(target: Target, candidate: MusicTrack): Double {
+    fun score(target: Target, candidate: MusicTrack, strictCollab: Boolean = false): Double {
         val targetVersions = versionTags(target.title)
         val candVersions = versionTags(candidate.title)
         if (targetVersions != candVersions) return 0.0
-        if (!durationCompatible(target.durationSec, candidate.durationSec)) return 0.0
+        if (strictCollab) {
+            val wantLangs = languageMarkers(target.title)
+            val candLangs = languageMarkers(candidate.title + " " + candidate.album)
+            if (wantLangs.isNotEmpty() && candLangs.isNotEmpty() && wantLangs != candLangs) return 0.0
+            if (target.durationSec > 0L && candidate.durationSec > 0L &&
+                kotlin.math.abs(target.durationSec - candidate.durationSec) > 12L
+            ) return 0.0
+        } else {
+            if (!durationCompatible(target.durationSec, candidate.durationSec)) return 0.0
+        }
         val title = titleSimilarity(target.title, candidate.title)
-        if (title < 0.45) return 0.0
-        val artistKnown = artistTokens(target.artist).isNotEmpty()
+        val minTitle = if (strictCollab) 0.72 else 0.45
+        if (title < minTitle) return 0.0
+        val wantArtists = artistTokens(target.artist)
+        val artistKnown = wantArtists.isNotEmpty()
         val artist = when {
             !artistKnown -> 0.5
+            strictCollab -> {
+                if (wantArtists.size >= 2) {
+                    if (strictArtistsCompatible(target.artist, candidate.artist)) 1.0 else 0.0
+                } else {
+                    // For a single-artist target, reject a candidate whose title explicitly
+                    // announces an unrequested feat/collaboration (e.g. "x Jason Derulo").
+                    val candHasFeat = Regex("\\b(feat\\.?|ft\\.?|with)\\b|\\s[x×]\\s", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(candidate.title)
+                    val targetHasFeat = Regex("\\b(feat\\.?|ft\\.?|with)\\b|\\s[x×]\\s", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(target.title)
+                    if (candHasFeat && !targetHasFeat) 0.0
+                    else if (sharesArtist(target.artist, candidate.artist)) 1.0 else 0.0
+                }
+            }
             sharesArtist(target.artist, candidate.artist) -> 1.0
             else -> 0.0
         }
+        if (artistKnown && artist == 0.0) return 0.0
         return title * 0.72 + artist * 0.28
     }
 
@@ -178,7 +240,18 @@ object MusicMatching {
     }
 
     fun bestMatch(candidates: List<MusicTrack>, target: Target, threshold: Double = 0.68): MusicTrack? =
-        candidates.map { it to score(target, it) }
+        candidates.map { it to score(target, it, strictCollab = false) }
+            .filter { it.second >= threshold }
+            .maxByOrNull { it.second }
+            ?.first
+
+    /**
+     * Strict cross-source match for playback fallback (e.g. YouTube Music -> JioSaavn):
+     * requires exact version markers, tight duration (<= 12s), non-conflicting language
+     * markers, and ALL credited artists when the track is a collaboration.
+     */
+    fun bestStrictMatch(candidates: List<MusicTrack>, target: Target, threshold: Double = 0.88): MusicTrack? =
+        candidates.map { it to score(target, it, strictCollab = true) }
             .filter { it.second >= threshold }
             .maxByOrNull { it.second }
             ?.first

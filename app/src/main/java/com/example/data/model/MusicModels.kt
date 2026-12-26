@@ -136,7 +136,10 @@ data class MusicTrack(
     /** Separate canonical recording identity & resolved playback provider (Issue 08). */
     val canonicalRecordingId: String = "",
     val playbackProvider: MusicSource? = null,
-    val playbackId: String = ""
+    val playbackId: String = "",
+    /** Provider media classification (e.g. MUSIC_VIDEO_TYPE_ATV/OMV/UGC) and play count when supplied. */
+    val musicVideoType: String = "",
+    val playCount: Long = -1L
 ) {
     val stableKey: String
         get() = when {

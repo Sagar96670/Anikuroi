@@ -185,4 +185,107 @@ class MovieBoxWebResolverTest {
         assertTrue(token.startsWith("1700000000,"))
         assertEquals(token, MovieBoxWebContract.webClientToken(1_700_000_000_999L))
     }
+
+    @Test
+    fun newPlaceholderHashesAreRejected() {
+        assertTrue(MovieBoxWebContract.isPlaceholderUrl("https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4"))
+        assertTrue(MovieBoxWebContract.isPlaceholderUrl("https://cdn.example/1c7de0bd3393702d9191801f15f88f8d.mp4"))
+        assertTrue(MovieBoxWebContract.isPlaceholderUrl("https://cdn.example/9a0461bc39da389663bf3dbb17091d3f.mp4"))
+        assertTrue(MovieBoxWebContract.isPlaceholderUrl("https://cdn.example/site/notice.mp4"))
+        assertFalse(MovieBoxWebContract.isPlaceholderUrl("https://bcdnt.example/bt/real-file.mp4"))
+    }
+
+    @Test
+    fun tvResourcesRecoverFullLengthStreamsAndCollapseDuplicateLabels() {
+        val json = JSONObject(
+            """
+            {"code":0,"msg":"ok","data":{"streams":[],"resources":[
+              {"url":"https://bcdnt.example/bt/360.mp4?sign=a","duration":8700,"resolution":"360p","codec":"h264","linkType":"OutsideUrl","se":0,"ep":0,"resourceId":"1"},
+              {"url":"https://bcdnt.example/bt/480.mp4?sign=b","duration":8700,"resolution":"480p","codec":"h264","se":0,"ep":0,"resourceId":"2"},
+              {"url":"https://bcdnt.example/bt/480.mp4?sign=b","duration":8700,"resolution":"1080p","codec":"h264","se":0,"ep":0,"resourceId":"3"},
+              {"url":"https://bcdnt.example/bt/480.mp4?sign=b","duration":8700,"resolution":"2160p","codec":"h264","se":0,"ep":0,"resourceId":"4"}
+            ]}}
+            """.trimIndent()
+        )
+        val streams = MovieBoxTvContract.parsePlay(json)
+        assertEquals(listOf("480p", "360p"), streams.map { it.quality })
+        assertEquals(
+            listOf("https://bcdnt.example/bt/480.mp4?sign=b", "https://bcdnt.example/bt/360.mp4?sign=a"),
+            streams.map { it.url }
+        )
+        assertEquals(8700, streams.first().durationSeconds)
+        assertEquals("2", streams.first().resourceId)
+    }
+
+    @Test
+    fun tvParserHonoursEpisodeSelectionAndRejectsTraps() {
+        val json = JSONObject(
+            """
+            {"code":0,"data":{"streams":[
+              {"url":"https://bcdnt.example/bt/s1e1.mp4","duration":2116,"resolution":"1080p","se":1,"ep":1},
+              {"url":"https://bcdnt.example/bt/s1e2.mp4","duration":1976,"resolution":"1080p","se":1,"ep":2},
+              {"url":"https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4","duration":23,"resolution":"720p","se":1,"ep":2}
+            ]}}
+            """.trimIndent()
+        )
+        val streams = MovieBoxTvContract.parsePlay(json, season = 1, episode = 2)
+        assertEquals(listOf("https://bcdnt.example/bt/s1e2.mp4"), streams.map { it.url })
+        assertEquals(listOf("1080p"), streams.map { it.quality })
+        assertTrue(MovieBoxTvContract.parsePlay(JSONObject("""{"code":500,"msg":"err"}""")).isEmpty())
+        assertTrue(MovieBoxTvContract.parsePlay(JSONObject("{}")).isEmpty())
+    }
+
+    @Test
+    fun tvQueryCarriesSubjectAndEpisode() {
+        val query = MovieBoxTvContract.buildPlayQuery("123", -1, 2)
+        assertEquals("123", query["subjectId"])
+        assertEquals("0", query["se"])
+        assertEquals("2", query["ep"])
+        assertEquals(MovieBoxTvContract.HOST_NAME, query["host"])
+        assertEquals("true", query["isVip"])
+        assertEquals("2", query["vipLevel"])
+    }
+
+    @Test
+    fun tvParserSkipsBrokenDashStreamsAndKeepsMp4Resources() {
+        val json = JSONObject(
+            """
+            {"code":0,"data":{"streams":[
+              {"url":"https://sbcdn8.hakunaymatata.com/dash/123_0_0_1080_h265_940/index_web.mpd?sign=x","duration":10622,"resolutions":"1080,720,480","codec":"hevc"}
+            ],"resources":[
+              {"url":"https://bcdnt.example/cms/1080.mp4?sign=a","duration":10622,"resolution":"1080p","codec":"h264","se":0,"ep":0,"resourceId":"1"},
+              {"url":"https://bcdnt.example/bt/480.mp4?sign=b","duration":10622,"resolution":"480p","codec":"h264","se":0,"ep":0,"resourceId":"2"}
+            ]}}
+            """.trimIndent()
+        )
+        val streams = MovieBoxTvContract.parsePlay(json)
+        assertEquals(listOf("1080p", "480p"), streams.map { it.quality })
+        assertEquals("https://bcdnt.example/cms/1080.mp4?sign=a", streams.first().url)
+        assertTrue(streams.none { it.url.contains(".mpd") })
+    }
+
+    @Test
+    fun tvGuestVipQueryKeepsReal1080pAnd4kStreams() {
+        val json = JSONObject(
+            """
+            {"code":0,"data":{"streams":[],"resources":[
+              {"url":"https://bcdnt.example/bt/360.mp4?sign=a","duration":8700,"resolution":"360p","codec":"h264","se":0,"ep":0,"resourceId":"1"},
+              {"url":"https://bcdnt.example/bt/480.mp4?sign=b","duration":8700,"resolution":"480p","codec":"h264","se":0,"ep":0,"resourceId":"2"},
+              {"url":"https://bcdnt.example/bt/1080.mp4?sign=c","duration":8700,"resolution":"1080p","codec":"h264","se":0,"ep":0,"resourceId":"3"},
+              {"url":"https://bcdnt.example/bt/2160.mp4?sign=d","duration":8700,"resolution":"2160p","codec":"h264","se":0,"ep":0,"resourceId":"4"}
+            ]}}
+            """.trimIndent()
+        )
+        val streams = MovieBoxTvContract.parsePlay(json)
+        assertEquals(listOf("2160p", "1080p", "480p", "360p"), streams.map { it.quality })
+        assertEquals(listOf(2160, 1080, 480, 360), streams.map { it.resolution })
+        assertEquals(
+            listOf(
+                "https://bcdnt.example/bt/2160.mp4?sign=d",
+                "https://bcdnt.example/bt/1080.mp4?sign=c"
+            ),
+            streams.take(2).map { it.url }
+        )
+        assertEquals(8700, streams.first().durationSeconds)
+    }
 }

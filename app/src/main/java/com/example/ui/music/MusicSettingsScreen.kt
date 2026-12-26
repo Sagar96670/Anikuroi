@@ -16,8 +16,13 @@ import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import com.example.data.network.YouTubeMusicClient
+import com.example.music.YouTubeMusicAuth
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -64,7 +69,10 @@ fun MusicSettingsSubScreen(
     isRootTab: Boolean = false,
     bottomPadding: Dp = 28.dp
 ) {
-    if (!isRootTab) BackHandler { onBack() }
+    var currentPage by remember { mutableStateOf<String?>(null) }
+    if (!isRootTab || currentPage != null) BackHandler {
+        if (currentPage != null) currentPage = null else onBack()
+    }
     val context = LocalContext.current
     val palette = Appearance.palette
     var cacheBytes by remember { mutableLongStateOf(MusicCacheManager.transientCacheBytes(context)) }
@@ -76,6 +84,7 @@ fun MusicSettingsSubScreen(
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showFolderChoiceDialog by remember { mutableStateOf(false) }
+    var showYtLoginDialog by remember { mutableStateOf(false) }
     var isMigratingMusic by remember { mutableStateOf(false) }
     var migrationProgressText by remember { mutableStateOf("") }
     val settingsScope = rememberCoroutineScope()
@@ -95,20 +104,174 @@ fun MusicSettingsSubScreen(
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomPadding)
     ) {
+        val pageTitle = when (currentPage) {
+            "playback" -> "Playback"
+            "sound" -> "Sound"
+            "sources" -> "Discovery & sources"
+            "downloads" -> "Downloads & storage"
+            else -> "Music settings"
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!isRootTab) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            if (!isRootTab || currentPage != null) {
+                IconButton(
+                    onClick = { if (currentPage != null) currentPage = null else onBack() },
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                 }
+                Spacer(Modifier.width(4.dp))
             }
-            Text("Music settings", color = TextPrimary, fontSize = if (isRootTab) 24.sp else 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(pageTitle, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
 
+        if (currentPage == null) {
+            // Landing page — matches Movie Settings category layout.
+            SectionLabel("Account")
+            Spacer(Modifier.height(6.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(palette.surface)
+                    .border(1.dp, palette.outline.copy(alpha = 0.65f), shape)
+                    .clickable { if (!YouTubeMusicAuth.isSignedIn) showYtLoginDialog = true }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(palette.surfaceElevated),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_music_ytmusic),
+                            contentDescription = "YouTube Music",
+                            modifier = Modifier.size(28.dp).clip(CircleShape)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (YouTubeMusicAuth.isSignedIn) "YouTube Music connected" else "Log in to YouTube Music",
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (YouTubeMusicAuth.isSignedIn) "Personalized mixes, history & liked songs active"
+                            else "Sync listening history & personalized picks",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (!YouTubeMusicAuth.isSignedIn) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (YouTubeMusicAuth.isSignedIn) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, palette.outline, RoundedCornerShape(12.dp))
+                        .clickable {
+                            YouTubeMusicAuth.signOut(context)
+                            YouTubeMusicClient.clearDiscoveryCaches()
+                            Toast.makeText(context, "Signed out of YouTube Music", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = AccentContent, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Sign out", color = AccentContent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            SectionLabel("Music preferences")
+            Spacer(Modifier.height(6.dp))
+            MusicSettingsCard(shape) {
+                MusicCategoryRow(
+                    icon = Icons.Outlined.HighQuality,
+                    title = "Playback",
+                    subtitle = "Stream quality, Auto Queue & sleep timer",
+                    onClick = { currentPage = "playback" }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = palette.outline.copy(alpha = 0.50f))
+                MusicCategoryRow(
+                    icon = Icons.Outlined.Equalizer,
+                    title = "Sound",
+                    subtitle = "Equalizer, bass, surround & karaoke",
+                    onClick = { currentPage = "sound" }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = palette.outline.copy(alpha = 0.50f))
+                MusicCategoryRow(
+                    icon = BrokenHeartVector,
+                    title = "Discovery & sources",
+                    subtitle = "JioSaavn, YouTube Music & hidden songs",
+                    onClick = { currentPage = "sources" }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = palette.outline.copy(alpha = 0.50f))
+                MusicCategoryRow(
+                    icon = Icons.Filled.DeleteOutline,
+                    title = "Downloads & storage",
+                    subtitle = "Quality, smart liked downloads & cache",
+                    onClick = { currentPage = "downloads" }
+                )
+            }
+            if (onOpenNotifications != null || onOpenPersonalization != null) {
+                Spacer(Modifier.height(20.dp))
+                SectionLabel("Appearance & notifications")
+                Spacer(Modifier.height(6.dp))
+                MusicSettingsCard(shape) {
+                    if (onOpenNotifications != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenNotifications).padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Notifications", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Text("Playback controls, downloads and alerts", color = TextSecondary, fontSize = 12.sp)
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary)
+                        }
+                    }
+                    if (onOpenNotifications != null && onOpenPersonalization != null) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = palette.outline.copy(alpha = 0.50f))
+                    }
+                    if (onOpenPersonalization != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPersonalization).padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Personalization", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Text("Theme, accent color, UI style and animations", color = TextSecondary, fontSize = 12.sp)
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+
+        if (currentPage == "playback") {
         SectionLabel("Playback")
-        Column(modifier = Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
+        Spacer(Modifier.height(6.dp))
+        MusicSettingsCard(shape) {
             Row(
                 modifier = Modifier.fillMaxWidth().clickable { showStreamDialog = true }.padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -160,10 +323,13 @@ fun MusicSettingsSubScreen(
                 MusicPreferences.showBestPart
             ) { MusicPreferences.updateShowBestPart(it) }
         }
+        }
 
-        Spacer(Modifier.height(18.dp))
+        if (currentPage == "sound") {
+        Spacer(Modifier.height(6.dp))
         SectionLabel("Sound")
-        Column(modifier = Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
+        Spacer(Modifier.height(6.dp))
+        MusicSettingsCard(shape) {
             Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { SharedAudioAdjustmentRow() }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = palette.outline.copy(alpha = .35f))
             Row(
@@ -194,9 +360,11 @@ fun MusicSettingsSubScreen(
         }
 
         // Issue 39: Direct top-level Hidden Songs entry (NEVER inside Library)
-        Spacer(Modifier.height(18.dp))
+        if (currentPage == "sources") {
+        Spacer(Modifier.height(6.dp))
         SectionLabel("Discovery & filters")
-        Column(modifier = Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
+        Spacer(Modifier.height(6.dp))
+        MusicSettingsCard(shape) {
             Row(
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenHiddenSongs).padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -216,9 +384,10 @@ fun MusicSettingsSubScreen(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
         SectionLabel("Music sources")
-        Column(modifier = Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
+        Spacer(Modifier.height(6.dp))
+        MusicSettingsCard(shape) {
             BrandedSourceToggleRow(
                 iconRes = R.drawable.ic_music_jiosaavn,
                 title = "JioSaavn",
@@ -232,6 +401,12 @@ fun MusicSettingsSubScreen(
                 subtitle = if (offlineOnly) "Paused in Offline Only mode" else "Discovery, fallback streaming and supported downloads",
                 checked = !offlineOnly && MusicPreferences.isSourceEnabled(MusicSource.YTMUSIC)
             ) { MusicPreferences.setSourceEnabled(MusicSource.YTMUSIC, it) }
+            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = palette.outline.copy(alpha = 0.35f))
+            ToggleRow(
+                title = "Show YouTube Music results first",
+                subtitle = "Display YouTube Music songs above JioSaavn in search",
+                checked = MusicPreferences.youtubeResultsFirst
+            ) { MusicPreferences.updateYoutubeResultsFirst(it) }
             HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = palette.outline.copy(alpha = 0.35f))
             ToggleRow(
                 title = "Offline library only",
@@ -265,10 +440,13 @@ fun MusicSettingsSubScreen(
                 Text("Add custom provider", color = AccentContent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
+        }
 
-        Spacer(Modifier.height(18.dp))
+        if (currentPage == "downloads") {
+        Spacer(Modifier.height(6.dp))
         SectionLabel("Downloads & storage")
-        Column(modifier = Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
+        Spacer(Modifier.height(6.dp))
+        MusicSettingsCard(shape) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -285,6 +463,14 @@ fun MusicSettingsSubScreen(
                         fontSize = 12.sp
                     )
                 }
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = palette.outline.copy(alpha = 0.35f))
+            ToggleRow(
+                "Smart download for liked songs",
+                "Auto-download newly liked songs using your quality & Wi-Fi settings",
+                MusicPreferences.smartDownloadLiked
+            ) {
+                MusicPreferences.updateSmartDownloadLiked(it)
             }
             HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = palette.outline.copy(alpha = 0.35f))
             ToggleRow("Wi-Fi only music downloads", "Pause music downloads on mobile data", MusicPreferences.wifiOnlyDownloads) {
@@ -314,39 +500,6 @@ fun MusicSettingsSubScreen(
                 MusicPreferences.updateExcludeShortClips(it)
             }
         }
-
-        if (onOpenNotifications != null || onOpenPersonalization != null) {
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("Appearance & notifications")
-            Column(modifier = Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
-                if (onOpenNotifications != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenNotifications).padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Notifications", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("Playback controls, downloads and alerts", color = TextSecondary, fontSize = 12.sp)
-                        }
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary)
-                    }
-                }
-                if (onOpenNotifications != null && onOpenPersonalization != null) {
-                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = palette.outline.copy(alpha = 0.35f))
-                }
-                if (onOpenPersonalization != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPersonalization).padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Personalization", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("Theme, accent color, UI style and animations", color = TextSecondary, fontSize = 12.sp)
-                        }
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary)
-                    }
-                }
-            }
         }
         Spacer(Modifier.height(20.dp))
     }
@@ -413,6 +566,13 @@ fun MusicSettingsSubScreen(
     if (showSleepDialog) {
         // Shared SleepTimerDialog from MusicMenuSheet (Issue 41)
         SleepTimerDialog(onDismiss = { showSleepDialog = false })
+    }
+
+    if (showYtLoginDialog) {
+        YouTubeMusicLoginDialog(
+            onSignedIn = { showYtLoginDialog = false },
+            onDismiss = { showYtLoginDialog = false }
+        )
     }
 
     if (showStreamDialog) {
@@ -505,10 +665,54 @@ fun MusicSettingsSubScreen(
         )
     }
 }
+}
+
+@Composable
+private fun MusicCategoryRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = AccentContent, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = TextSecondary, fontSize = 12.sp)
+        }
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun MusicSettingsCard(shape: RoundedCornerShape, content: @Composable ColumnScope.() -> Unit) {
+    val palette = Appearance.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface)
+            .border(1.dp, palette.outline.copy(alpha = 0.65f), shape),
+        content = content
+    )
+}
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = AccentContent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+    Text(
+        text = text,
+        color = TextSecondary,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.5.sp
+    )
 }
 
 @Composable

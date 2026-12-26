@@ -1075,7 +1075,9 @@ fun RadioStationRow(
     onToggleFavorite: (() -> Unit)? = null
 ) {
     val sub = listOfNotNull(
-        station.language.split(",").firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() },
+        station.language.split(",", ";", "/")
+            .map { com.example.data.network.RadioBrowserClient.normalizeLanguage(it) }
+            .firstOrNull { it.isNotBlank() },
         station.tags.split(",").firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }
             ?: station.country.takeIf { it.isNotBlank() }
     ).joinToString(" · ")

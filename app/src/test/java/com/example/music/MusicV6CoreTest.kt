@@ -261,15 +261,18 @@ class MusicV6CoreTest {
         val aac48 = YouTubeStream("u48", 48, "AAC", "m4a", 139)
         val aac130 = YouTubeStream("u130", 130, "AAC", "m4a", 140)
         val opus160 = YouTubeStream("u160", 160, "Opus", "webm", 251)
+        val aac256 = YouTubeStream("u256", 256, "AAC", "m4a", 141)
         val formats = listOf(aac48, aac130, opus160)
 
-        // AAC preferred; 320 request falls back to the real 130 kbps AAC rendition.
-        assertEquals(130, YouTubeMusicClient.selectAudioFormat(formats, 320)?.kbps)
-        assertEquals(130, YouTubeMusicClient.selectAudioFormat(formats, 160)?.kbps)
+        // High / Medium prefer superior Opus 251 (~160 kbps) over AAC 140 (~130 kbps); never invents 320.
+        assertEquals(160, YouTubeMusicClient.selectAudioFormat(formats, 320)?.kbps)
+        assertEquals("Opus", YouTubeMusicClient.selectAudioFormat(formats, 320)?.codec)
+        assertEquals(160, YouTubeMusicClient.selectAudioFormat(formats, 160)?.kbps)
         assertEquals(48, YouTubeMusicClient.selectAudioFormat(formats, 96)?.kbps)
-        assertEquals("AAC", YouTubeMusicClient.selectAudioFormat(formats, 160)?.codec)
-        // When only Opus exists it is still used truthfully.
-        assertEquals(160, YouTubeMusicClient.selectAudioFormat(listOf(opus160), 160)?.kbps)
+        // High tier picks AAC 256 when actually offered.
+        assertEquals(256, YouTubeMusicClient.selectAudioFormat(formats + aac256, 320)?.kbps)
+        // Falls back truthfully to AAC 130 when Opus isn't present.
+        assertEquals("AAC", YouTubeMusicClient.selectAudioFormat(listOf(aac48, aac130), 160)?.codec)
         assertEquals("webm", YouTubeMusicClient.selectAudioFormat(listOf(opus160), 160)?.format)
         assertNull(YouTubeMusicClient.selectAudioFormat(emptyList(), 160))
     }

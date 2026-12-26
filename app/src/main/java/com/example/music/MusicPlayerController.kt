@@ -1542,7 +1542,7 @@ object MusicPlayerController {
             val query = listOf(seed.title, MusicMatching.primaryArtist(seed.artist))
                 .filter { it.isNotBlank() && !it.equals("unknown artist", ignoreCase = true) }
                 .joinToString(" ")
-            if (query.isNotBlank() && out.size < AutoQueuePlanner.MAX_BATCH * 2) {
+            if (query.isNotBlank() && out.size < AutoQueuePlanner.MAX_BATCH) {
                 out += safeSuspendCall { JioSaavnNetworkClient.searchSongs(query, limit = 20) }.orEmpty()
             }
             if (out.size < AutoQueuePlanner.MAX_BATCH) {
@@ -2047,11 +2047,14 @@ object MusicPlayerController {
                 metadataBuilder.setArtworkUri(Uri.parse(remoteCandidate))
             }
         }
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setUri(uri)
             .setMediaId(track.stableKey)
             .setMediaMetadata(metadataBuilder.build())
-            .build()
+        if (YouTubeMediaTransport.isHlsUrl(uri)) {
+            builder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+        }
+        return builder.build()
     }
 
     private fun playUriInternal(

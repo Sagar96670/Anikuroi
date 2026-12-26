@@ -632,21 +632,36 @@ fun LiquidSearchDock(
     val context = LocalContext.current
     val animate = Appearance.animationsEnabled && remember(context) { systemAnimationsEnabled(context) }
     val expansion = remember { Animatable(if (animate) 0f else 1f) }
+    var isExiting by remember { mutableStateOf(false) }
+    val exitScope = rememberCoroutineScope()
+    val smoothEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
     // Only the glass expands. Keyboard changes and typing must never restart the transition.
     LaunchedEffect(animate) {
-        if (animate) expansion.animateTo(1f, tween(280))
+        if (animate) expansion.animateTo(1f, tween(460, easing = smoothEasing))
         else expansion.snapTo(1f)
+    }
+
+    fun collapseAndRun(action: () -> Unit) {
+        if (!animate || isExiting) {
+            action()
+            return
+        }
+        isExiting = true
+        exitScope.launch {
+            expansion.animateTo(0f, tween(360, easing = smoothEasing))
+            action()
+        }
     }
 
     // Shrink Home circle 58 -> 42 dp (icon 26 -> 21 dp) smoothly when keyboard opens; keep >= 48 dp touch target.
     val homeVisualSize by animateDpAsState(
         targetValue = if (imeOpen) 42.dp else FloatingNavHeight,
-        animationSpec = if (animate) tween(200) else tween(0),
+        animationSpec = if (animate) tween(320, easing = smoothEasing) else tween(0),
         label = "search_home_size"
     )
     val homeIconSize by animateDpAsState(
         targetValue = if (imeOpen) 21.dp else 26.dp,
-        animationSpec = if (animate) tween(200) else tween(0),
+        animationSpec = if (animate) tween(320, easing = smoothEasing) else tween(0),
         label = "search_home_icon"
     )
 
@@ -688,7 +703,7 @@ fun LiquidSearchDock(
                     role = Role.Button
                 ) {
                     if (Appearance.hapticsEnabled) CineHaptics.tick(view)
-                    onHomeClick()
+                    collapseAndRun(onHomeClick)
                 }
                 .testTag("search_dock_home"),
             contentAlignment = Alignment.Center
@@ -819,7 +834,7 @@ fun LiquidSearchDock(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onBackClick,
+                    onClick = { collapseAndRun(onBackClick) },
                     modifier = Modifier.size(48.dp).testTag("search_dock_back")
                 ) {
                     Icon(

@@ -9,6 +9,7 @@ import com.example.data.model.MusicLyrics
 import com.example.data.model.MusicPlaylist
 import com.example.data.model.MusicSource
 import com.example.data.model.MusicTrack
+import com.example.music.MusicMemoryCache
 import com.example.ui.music.MusicArtworkUrls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +25,13 @@ data class SaavnStream(
     val url: String,
     val actualKbps: Int?,
     val format: String = "m4a"
+)
+
+/** One page of JioSaavn song search results with pagination and network-failure status. */
+data class SaavnSearchPage(
+    val tracks: List<MusicTrack>,
+    val hasMore: Boolean = false,
+    val success: Boolean = true
 )
 
 /**
@@ -42,6 +50,11 @@ object JioSaavnNetworkClient {
         "_(48|96|160|320)\\.(mp4|m4a|aac|mp3)(?=[?#]|$)",
         RegexOption.IGNORE_CASE
     )
+
+    private val trendingSongsCache = MusicMemoryCache<List<MusicTrack>>(maxEntries = 24, ttlMs = 15 * 60_000L)
+    private val trendingAlbumsCache = MusicMemoryCache<List<MusicPlaylist>>(maxEntries = 24, ttlMs = 15 * 60_000L)
+    private val artistCache = MusicMemoryCache<MusicArtist>(maxEntries = 48, ttlMs = 20 * 60_000L)
+    private val searchCache = MusicMemoryCache<SaavnSearchPage>(maxEntries = 80, ttlMs = 10 * 60_000L)
 
     private fun optText(obj: JSONObject?, key: String): String {
         if (obj == null || obj.isNull(key)) return ""
@@ -188,6 +201,7 @@ object JioSaavnNetworkClient {
         val hasLyrics = optText(more, "has_lyrics") == "true"
         val year = optText(obj, "year").ifBlank { optText(more, "release_date").take(4) }
         val rawImage = optText(obj, "image").ifBlank { optText(more, "image") }
+        val playCount = optText(obj, "play_count").replace(",", "").toLongOrNull() ?: -1L
 
         return MusicTrack(
             id = id,
@@ -204,7 +218,8 @@ object JioSaavnNetworkClient {
             lyricsId = if (hasLyrics) id else null,
             hasLyrics = hasLyrics,
             supports320 = supports320,
-            availableBitrates = availableBitrates(supports320)
+            availableBitrates = availableBitrates(supports320),
+            playCount = playCount
         )
     }
 
@@ -324,40 +339,83 @@ object JioSaavnNetworkClient {
         withContext(Dispatchers.IO) {
             val lang = language.trim().lowercase()
             if (lang.isBlank()) return@withContext emptyList()
+            val cacheKey = "trending_song|$lang|$limit"
+            trendingSongsCache.get(cacheKey)?.let { return@withContext it }
             try {
                 val raw = callApi(
                     "content.getTrending",
                     mapOf("entity_type" to "song", "entity_language" to lang)
                 ) ?: return@withContext emptyList()
                 val arr = JSONArray(raw)
-                buildList {
+                val list = buildList {
                     for (i in 0 until minOf(arr.length(), limit)) {
                         arr.optJSONObject(i)?.let { parseSong(it)?.let(::add) }
                     }
                 }.distinctBy { it.stableKey }
+                if (list.isNotEmpty()) trendingSongsCache.put(cacheKey, list)
+                list
             } catch (_: Exception) {
                 emptyList()
             }
         }
 
-    suspend fun searchSongs(query: String, limit: Int = 25, page: Int = 1): List<MusicTrack> =
+    /** Real language-trending albums from JioSaavn's public trending endpoint. */
+    suspend fun getTrendingAlbums(language: String, limit: Int = 12): List<MusicPlaylist> =
         withContext(Dispatchers.IO) {
-            if (query.isBlank()) return@withContext emptyList()
+            val lang = language.trim().lowercase()
+            if (lang.isBlank()) return@withContext emptyList()
+            val cacheKey = "trending_album|$lang|$limit"
+            trendingAlbumsCache.get(cacheKey)?.let { return@withContext it }
             try {
                 val raw = callApi(
-                    "search.getResults",
-                    mapOf("q" to query, "p" to page.toString(), "n" to limit.toString())
+                    "content.getTrending",
+                    mapOf("entity_type" to "album", "entity_language" to lang)
                 ) ?: return@withContext emptyList()
-                val results = JSONObject(raw).optJSONArray("results") ?: return@withContext emptyList()
-                buildList {
-                    for (i in 0 until results.length()) {
-                        results.optJSONObject(i)?.let { parseSong(it)?.let(::add) }
+                val arr = JSONArray(raw)
+                val list = buildList {
+                    for (i in 0 until minOf(arr.length(), limit)) {
+                        arr.optJSONObject(i)?.let { parsePlaylistOrAlbum(it, isAlbum = true)?.let(::add) }
                     }
                 }.distinctBy { it.stableKey }
+                if (list.isNotEmpty()) trendingAlbumsCache.put(cacheKey, list)
+                list
             } catch (_: Exception) {
                 emptyList()
             }
         }
+
+    /** Failure-aware paginated song search with in-memory TTL caching. */
+    suspend fun searchSongsPage(query: String, limit: Int = 25, page: Int = 1): SaavnSearchPage =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isBlank()) return@withContext SaavnSearchPage(emptyList(), hasMore = false, success = true)
+            val cacheKey = "search|${clean.lowercase()}|$limit|$page"
+            searchCache.get(cacheKey)?.let { return@withContext it }
+            try {
+                val raw = callApi(
+                    "search.getResults",
+                    mapOf("q" to clean, "p" to page.toString(), "n" to limit.toString())
+                ) ?: return@withContext SaavnSearchPage(emptyList(), hasMore = false, success = false)
+                val root = JSONObject(raw)
+                val results = root.optJSONArray("results")
+                    ?: return@withContext SaavnSearchPage(emptyList(), hasMore = false, success = true)
+                val total = root.optInt("total", -1)
+                val tracks = buildList {
+                    for (i in 0 until results.length()) {
+                        results.optJSONObject(i)?.let { parseSong(it)?.let(::add) }
+                    }
+                }.distinctBy { it.stableKey }
+                val hasMore = if (total >= 0) page * limit < total else results.length() >= limit
+                val resultPage = SaavnSearchPage(tracks = tracks, hasMore = hasMore, success = true)
+                searchCache.put(cacheKey, resultPage)
+                resultPage
+            } catch (_: Exception) {
+                SaavnSearchPage(emptyList(), hasMore = false, success = false)
+            }
+        }
+
+    suspend fun searchSongs(query: String, limit: Int = 25, page: Int = 1): List<MusicTrack> =
+        searchSongsPage(query, limit, page).tracks
 
     suspend fun searchAlbums(query: String, limit: Int = 15): List<MusicPlaylist> =
         withContext(Dispatchers.IO) {
@@ -453,6 +511,7 @@ object JioSaavnNetworkClient {
 
     suspend fun getArtistDetails(artistId: String): MusicArtist? = withContext(Dispatchers.IO) {
         if (artistId.isBlank()) return@withContext null
+        artistCache.get(artistId)?.let { return@withContext it }
         try {
             val raw = callApi(
                 "artist.getArtistPageDetails",
@@ -490,7 +549,7 @@ object JioSaavnNetworkClient {
                 .ifBlank { albums.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() }
                 .ifBlank { topSongs.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() }
 
-            MusicArtist(
+            val artist = MusicArtist(
                 id = artistId,
                 source = MusicSource.JIOSAAVN,
                 name = name,
@@ -501,6 +560,8 @@ object JioSaavnNetworkClient {
                 singles = singles,
                 relatedArtists = relatedArtists
             )
+            artistCache.put(artistId, artist)
+            artist
         } catch (_: Exception) {
             null
         }

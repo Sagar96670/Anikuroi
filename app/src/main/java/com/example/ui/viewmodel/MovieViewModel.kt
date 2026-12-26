@@ -870,15 +870,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                                 onComplete?.invoke(true, "New update v$remoteVersionName available!")
                             }
-                        } else {
-                            withContext(Dispatchers.Main) {
-                                if (isManualCheck) {
-                                    onComplete?.invoke(true, "New update v$remoteVersionName available!")
-                                }
-                            }
                         }
                     } else {
                         withContext(Dispatchers.Main) {
+                            availableUpdateInfo = null
                             if (isManualCheck) {
                                 onComplete?.invoke(false, "You are using the latest version ($currentVersionName)")
                             }

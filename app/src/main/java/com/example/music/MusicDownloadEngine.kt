@@ -905,7 +905,7 @@ object MusicDownloadEngine {
                     Triple(resolved.url, resolved.actualKbps ?: 0, resolved.format)
                 }
                 MusicSource.YTMUSIC -> {
-                    val resolved = YouTubeMusicClient.resolveStream(row.rawId, desiredKbps)
+                    val resolved = YouTubeMusicClient.resolveStream(row.rawId, desiredKbps, allowHls = false)
                         ?: return TransferResult.Failure(
                             message = "YouTube Music did not return a downloadable audio stream",
                             retryable = true,

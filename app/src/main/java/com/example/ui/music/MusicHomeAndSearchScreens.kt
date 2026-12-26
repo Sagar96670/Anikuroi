@@ -83,11 +83,17 @@ fun MusicHomeScreen(
     LaunchedEffect(Unit) {
         viewModel.loadHomeIfNeeded()
         viewModel.loadForYouIfNeeded()
+        if (com.example.music.YouTubeMusicAuth.isSignedIn) {
+            viewModel.syncSignedInYouTubeLikedSongs()
+        }
     }
-    // Issue 44: Keep Home & For You synchronized with Music Settings / Sources changes.
-    LaunchedEffect(MusicPreferences.enabledSources, MusicPreferences.catalogChoice) {
+    // Issue 44: Keep Home & For You synchronized with Music Settings / Sources / YT Sign-in changes.
+    LaunchedEffect(MusicPreferences.enabledSources, MusicPreferences.catalogChoice, com.example.music.YouTubeMusicAuth.isSignedIn) {
         viewModel.loadHomeIfNeeded(force = true)
         viewModel.loadForYouIfNeeded(force = true)
+        if (com.example.music.YouTubeMusicAuth.isSignedIn) {
+            viewModel.syncSignedInYouTubeLikedSongs()
+        }
     }
 
     val sections = viewModel.homeSections
@@ -243,10 +249,10 @@ fun MusicHomeScreen(
                             mix = mix,
                             onClick = {
                                 val seed = mix.radioSeed
-                                if (mix.tracks.isNotEmpty()) {
-                                    MusicPlayerController.playTrack(context, mix.tracks.first(), mix.tracks, "For You · ${mix.title}")
-                                } else if (seed != null) {
-                                    MusicPlayerController.startSongRadio(context, seed)
+                                when {
+                                    mix.ytPlaylistId.isNotBlank() -> viewModel.playYouTubeMix(context, mix)
+                                    mix.tracks.isNotEmpty() -> MusicPlayerController.playTrack(context, mix.tracks.first(), mix.tracks, "For You · ${mix.title}")
+                                    seed != null -> MusicPlayerController.startSongRadio(context, seed)
                                 }
                             }
                         )
@@ -472,8 +478,15 @@ private fun ForYouMixHomeCard(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(if (Appearance.isLegacy) 5.dp else 12.dp)
-    val coverUrl = mix.tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
-        ?: mix.radioSeed?.artworkUrl.orEmpty()
+    val coverUrl = mix.artworkUrl.ifBlank {
+        mix.tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+            ?: mix.radioSeed?.artworkUrl.orEmpty()
+    }
+    val badgeRes = when (mix.source) {
+        com.example.data.model.MusicSource.JIOSAAVN -> com.example.R.drawable.ic_music_jiosaavn
+        com.example.data.model.MusicSource.YTMUSIC -> com.example.R.drawable.ic_music_ytmusic
+        else -> null
+    }
     Column(
         modifier = Modifier
             .width(154.dp)
@@ -494,6 +507,17 @@ private fun ForYouMixHomeCard(
                 targetPx = MusicArtworkUrls.CARD_ART_PX,
                 modifier = Modifier.fillMaxSize()
             )
+            if (badgeRes != null) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(badgeRes),
+                    contentDescription = mix.source?.displayName,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -674,7 +698,7 @@ fun MusicSearchScreen(
     var menuStation by remember { mutableStateOf<RadioStation?>(null) }
     var menuCollection by remember { mutableStateOf<MusicPlaylist?>(null) }
 
-    val filters = listOf("All", "Songs", "Artists", "Albums", "Playlists", "Radio", "Podcasts")
+    val filters = listOf("All", "Songs", "Remixes", "Artists", "Albums", "Playlists", "Radio", "Podcasts")
 
     Column(modifier = Modifier.fillMaxSize().cineVaultScreenBackground()) {
         if (useInlineSearchField) {
@@ -709,6 +733,16 @@ fun MusicSearchScreen(
             )
         } else {
             Spacer(Modifier.height(8.dp))
+        }
+
+        if (useInlineSearchField && viewModel.searchQuery.isNotBlank() && viewModel.searchSuggestions.isNotEmpty()) {
+            MusicSearchSuggestionsList(
+                suggestions = viewModel.searchSuggestions,
+                onSelect = { suggestion ->
+                    viewModel.onSearchQueryChanged(suggestion, immediate = true)
+                    focusManager.clearFocus()
+                }
+            )
         }
 
         if (viewModel.searchQuery.isNotBlank()) {
@@ -747,6 +781,28 @@ fun MusicSearchScreen(
                     }
                 }
             } else {
+                if (!useInlineSearchField && viewModel.searchSuggestions.isNotEmpty()) {
+                    item(key = "search_suggestions_inline") {
+                        MusicSearchSuggestionsList(
+                            suggestions = viewModel.searchSuggestions,
+                            onSelect = { suggestion ->
+                                viewModel.onSearchQueryChanged(suggestion, immediate = true)
+                                focusManager.clearFocus()
+                            }
+                        )
+                    }
+                }
+                val usedSuggestion = viewModel.searchSuggestionUsed
+                if (!usedSuggestion.isNullOrBlank()) {
+                    item(key = "search_suggestion_used") {
+                        Text(
+                            text = "Showing results for \"$usedSuggestion\"",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 if (localMatches.isNotEmpty() && viewModel.searchFilter in setOf("All", "Songs")) {
                     item(key = "local_hdr") { SectionHeader("Downloaded on device") }
                     items(localMatches, key = { "loc_${it.stableKey}" }) { tr ->
@@ -767,44 +823,71 @@ fun MusicSearchScreen(
                         }
                     }
                 }
-                // Section 13 order: JioSaavn Songs, YouTube Music Songs, then Artists, Albums,
-                // Playlists, Radio, Podcasts. Each provider section stays independent.
-                if (viewModel.searchFilter in setOf("All", "Songs") && viewModel.searchSongs.isNotEmpty()) {
-                    item(key = "saavn_songs_hdr") {
-                        SearchSectionHeader(
-                            title = "JioSaavn Songs",
-                            showSeeAll = viewModel.searchFilter == "All",
-                            onSeeAll = { viewModel.searchFilter = "Songs" }
-                        )
-                    }
-                    val list = if (viewModel.searchFilter == "All") viewModel.searchSongs.take(6) else viewModel.searchSongs
-                    items(list, key = { "s_${it.stableKey}" }) { tr ->
-                        MusicSongRow(
-                            track = tr,
-                            isCurrent = currentTrack?.stableKey == tr.stableKey,
-                            isPlaying = isPlaying,
-                            isDownloaded = tr.stableKey in downloadedKeys,
-                            onPlay = { MusicPlayerController.playTrack(context, tr, listOf(tr), "Search") },
-                            onMore = { menuTrack = tr }
-                        )
+                // Section order: respects "Show YouTube Music results first" setting (default: JioSaavn first).
+                // Each shows 7 rows on "All" with working "See all", followed by Remixes & Videos, Artists, Albums, Playlists, Radio, Podcasts.
+                val ytFirst = MusicPreferences.youtubeResultsFirst
+                val orderedProviders = if (ytFirst) listOf("yt", "saavn") else listOf("saavn", "yt")
+                orderedProviders.forEach { providerKey ->
+                    if (providerKey == "saavn") {
+                        if (viewModel.searchFilter in setOf("All", "Songs", "JioSaavn") && viewModel.searchSongs.isNotEmpty()) {
+                            item(key = "saavn_songs_hdr") {
+                                SearchSectionHeader(
+                                    title = "JioSaavn Songs",
+                                    showSeeAll = viewModel.searchFilter == "All" && viewModel.searchSongs.size > 7,
+                                    onSeeAll = { viewModel.searchFilter = "JioSaavn" }
+                                )
+                            }
+                            val list = if (viewModel.searchFilter == "All") viewModel.searchSongs.take(7) else viewModel.searchSongs
+                            items(list, key = { "s_${it.stableKey}" }) { tr ->
+                                MusicSongRow(
+                                    track = tr,
+                                    isCurrent = currentTrack?.stableKey == tr.stableKey,
+                                    isPlaying = isPlaying,
+                                    isDownloaded = tr.stableKey in downloadedKeys,
+                                    onPlay = { MusicPlayerController.playTrack(context, tr, listOf(tr), "Search · JioSaavn") },
+                                    onMore = { menuTrack = tr }
+                                )
+                            }
+                        }
+                    } else {
+                        if (viewModel.searchFilter in setOf("All", "Songs", "YouTube Music") && viewModel.searchStream.isNotEmpty()) {
+                            item(key = "yt_songs_hdr") {
+                                SearchSectionHeader(
+                                    title = "YouTube Music Songs",
+                                    showSeeAll = viewModel.searchFilter == "All" && (viewModel.searchStream.size > 7 || viewModel.searchRemixes.isNotEmpty()),
+                                    onSeeAll = { viewModel.searchFilter = "YouTube Music" }
+                                )
+                            }
+                            val list = if (viewModel.searchFilter == "All") viewModel.searchStream.take(7) else viewModel.searchStream
+                            items(list, key = { "yt_${it.stableKey}" }) { tr ->
+                                MusicSongRow(
+                                    track = tr,
+                                    isCurrent = currentTrack?.stableKey == tr.stableKey,
+                                    isPlaying = isPlaying,
+                                    isDownloaded = tr.stableKey in downloadedKeys,
+                                    onPlay = { MusicPlayerController.playTrack(context, tr, listOf(tr), "Search · YouTube Music") },
+                                    onMore = { menuTrack = tr }
+                                )
+                            }
+                        }
                     }
                 }
-                if (viewModel.searchFilter in setOf("All", "Songs") && viewModel.searchStream.isNotEmpty()) {
-                    item(key = "yt_songs_hdr") {
+                if (viewModel.searchFilter in setOf("All", "Songs", "YouTube Music", "Remixes") && viewModel.searchRemixes.isNotEmpty()) {
+                    item(key = "yt_remixes_hdr") {
                         SearchSectionHeader(
-                            title = "YouTube Music Songs",
-                            showSeeAll = viewModel.searchFilter == "All",
-                            onSeeAll = { viewModel.searchFilter = "Songs" }
+                            title = "Remixes & Videos",
+                            showSeeAll = viewModel.searchFilter == "All" && viewModel.searchRemixes.size > 7,
+                            onSeeAll = { viewModel.searchFilter = "Remixes" }
                         )
                     }
-                    val list = if (viewModel.searchFilter == "All") viewModel.searchStream.take(6) else viewModel.searchStream
-                    items(list, key = { "yt_${it.stableKey}" }) { tr ->
+                    val list = if (viewModel.searchFilter == "All") viewModel.searchRemixes.take(7) else viewModel.searchRemixes
+                    items(list, key = { "ytr_${it.stableKey}" }) { tr ->
                         MusicSongRow(
                             track = tr,
                             isCurrent = currentTrack?.stableKey == tr.stableKey,
                             isPlaying = isPlaying,
                             isDownloaded = tr.stableKey in downloadedKeys,
-                            onPlay = { MusicPlayerController.playTrack(context, tr, listOf(tr), "Search") },
+                            onPlay = { MusicPlayerController.playTrack(context, tr, listOf(tr), "Search · Remixes") },
                             onMore = { menuTrack = tr }
                         )
                     }
@@ -865,10 +948,42 @@ fun MusicSearchScreen(
                         }
                     }
                 }
+                if (viewModel.searchFilter in setOf("All", "Songs", "JioSaavn", "YouTube Music") && !viewModel.isSearching &&
+                    (viewModel.searchSongs.isNotEmpty() || viewModel.searchStream.isNotEmpty()) &&
+                    (viewModel.hasMoreSearch || viewModel.isLoadingMoreSearch)
+                ) {
+                    item(key = "search_load_more") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (viewModel.isLoadingMoreSearch) {
+                                CircularProgressIndicator(
+                                    color = BrandMusicGreen,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                OutlinedButton(
+                                    onClick = { viewModel.loadMoreSearchResults() },
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    Text("Load more", color = AccentContent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (!viewModel.isSearching && viewModel.searchError != null && localMatches.isEmpty() && viewModel.searchFilter != "Podcasts") {
                     item(key = "search_err") {
                         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(viewModel.searchError.orEmpty(), color = TextSecondary, fontSize = 14.sp)
+                            if (viewModel.searchErrorIsNetwork) {
+                                Icon(Icons.Filled.WifiOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(34.dp))
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            Text(viewModel.searchError.orEmpty(), color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
                             TextButton(onClick = { viewModel.onSearchQueryChanged(viewModel.searchQuery, immediate = true) }) { Text("Retry", color = BrandMusicGreen) }
                         }
                     }
@@ -896,5 +1011,54 @@ fun MusicSearchScreen(
 
     menuCollection?.let { pl ->
         MusicCollectionMenuSheet(playlist = pl, viewModel = viewModel, onDismiss = { menuCollection = null })
+    }
+}
+
+@Composable
+private fun MusicSearchSuggestionsList(
+    suggestions: List<String>,
+    onSelect: (String) -> Unit
+) {
+    val shape = RoundedCornerShape(if (Appearance.isLegacy) 8.dp else 14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(Appearance.palette.surface.copy(alpha = if (Appearance.resolvedDark) 0.92f else 0.98f))
+            .border(0.75.dp, Appearance.palette.outline.copy(alpha = 0.55f), shape)
+    ) {
+        suggestions.take(5).forEachIndexed { idx, suggestion ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(suggestion) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = suggestion,
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (idx < suggestions.take(5).lastIndex) {
+                HorizontalDivider(
+                    color = Appearance.palette.outline.copy(alpha = 0.25f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+            }
+        }
     }
 }

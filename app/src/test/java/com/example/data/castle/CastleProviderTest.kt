@@ -291,4 +291,54 @@ class CastleProviderTest {
         assertTrue(CastleProviderConfig.LIVE_ENABLED)
         assertTrue(CastleProviderConfig.FIXTURE_FALLBACK_ENABLED)
     }
+
+    @Test fun castleEpisodeMetadataSeparatesPremiumResolutions() {
+        val videos = org.json.JSONArray(
+            """[
+              {"resolution":1,"resolutionDescription":"SD 480P","premiumProPermission":false},
+              {"resolution":2,"resolutionDescription":"HD 720P","premiumProPermission":false},
+              {"resolution":3,"resolutionDescription":"FHD 1080P","premiumProPermission":true}
+            ]"""
+        )
+        val options = castleVideoOptions(videos)
+        assertEquals(listOf(1, 2, 3), options.map { it.code })
+        assertEquals(listOf(1, 2), options.filter { !it.premium }.map { it.code })
+        assertTrue(castleVideoOptions(null).isEmpty())
+    }
+
+    @Test fun castleQualityLabelComesFromRealCdnPath() {
+        assertEquals(480, castleResolutionFromUrl("https://img1.hscow.com/hls/abc/480/index_287.m3u8"))
+        assertEquals(1080, castleResolutionFromUrl("https://cdn.example/video_1080P/index.m3u8"))
+        assertNull(castleResolutionFromUrl("https://img1.hscow.com/hls/abc/index_287.m3u8"))
+        assertEquals("720p", castleQualityLabel("https://img1.hscow.com/hls/abc/720/index_287.m3u8", "HD 720P", 2))
+        assertEquals("480p", castleQualityLabel("https://img1.hscow.com/hls/abc/480/index_287.m3u8", "FHD 1080P", 3))
+        assertEquals("1080p", castleQualityLabel("https://img1.hscow.com/hls/abc/1080/index_287.m3u8", "FHD 1080P", 3))
+        assertEquals("1080p", castleQualityLabel("https://cdn.example/stream.m3u8", "FHD 1080P", 3))
+    }
+
+    @Test fun castleFullHdPlaylistRewrites720SegmentsTo1080() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXTINF:9.759744,
+            https://img.fcxmb.com/hls_mps/abc/720/0.jpg?t=1797147054
+            #EXTINF:1.001000,
+            https://img.fcxmb.com/hls_mps/abc/720/1.jpg?t=1797147054
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val rewritten = castleFullHdPlaylistFrom(playlist)
+        assertNotNull(rewritten)
+        assertTrue(rewritten!!.contains("https://img.fcxmb.com/hls_mps/abc/1080/0.jpg?t=1797147054"))
+        assertTrue(rewritten.contains("https://img.fcxmb.com/hls_mps/abc/1080/1.jpg?t=1797147054"))
+        assertFalse(rewritten.contains("/720/"))
+        assertTrue(rewritten.contains("#EXT-X-ENDLIST"))
+        assertEquals(
+            "https://img.fcxmb.com/hls_mps/abc/1080/0.jpg?t=1797147054",
+            castleFirstFullHdSegment(rewritten)
+        )
+        // No 1080p option is built for playlists without 720p segments.
+        assertNull(castleFullHdPlaylistFrom("#EXTM3U\n# https://cdn/720/comment\nhttps://cdn/480/0.jpg\n"))
+        assertNull(castleFirstFullHdSegment("#EXTM3U\nhttps://cdn/480/0.jpg\n"))
+        assertNull(castleFullHdPlaylistFrom(""))
+    }
 }

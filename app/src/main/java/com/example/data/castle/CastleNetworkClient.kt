@@ -56,6 +56,11 @@ object CastleNetworkClient {
 
     private val detailCache = java.util.concurrent.ConcurrentHashMap<String, MovieSubject>()
 
+    private val inMemoryPlaylists = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** Bytes of a CASTLE playlist built in memory; served by the local server. */
+    fun castlePlaylistBytes(token: String): ByteArray? = inMemoryPlaylists[token]
+
     fun clearCache() {
         detailCache.clear()
     }
@@ -276,6 +281,67 @@ object CastleNetworkClient {
         } catch (e: Exception) {
             Log.e(TAG, "Error expanding preview m3u8 in RAM: ${e.message}")
             null
+        }
+    }
+
+    private fun publishCastlePlaylist(playlist: String): String? {
+        return try {
+            val bytes = playlist.toByteArray(Charsets.UTF_8)
+            val digest = java.security.MessageDigest.getInstance("MD5").digest(bytes)
+            val token = digest.joinToString("") { String.format(Locale.US, "%02x", it) }
+            if (inMemoryPlaylists.size >= 32 && !inMemoryPlaylists.containsKey(token)) inMemoryPlaylists.clear()
+            inMemoryPlaylists[token] = bytes
+            "http://127.0.0.1:3000/castle-playlist/$token.m3u8"
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not store CASTLE playlist: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Builds a real 1080p HLS playlist from the working 720p playlist. The `/1080/`
+     * playlist file is signature-locked, but its `/1080/` segment files load. One
+     * rewritten segment is checked before the playlist is offered, so a 1080p option
+     * never appears when the CDN has no 1080p segments.
+     */
+    private fun buildCastleFullHdPlaylist(base720Url: String): String? {
+        if (!base720Url.contains("/720/")) return null
+        return try {
+            val req = Request.Builder()
+                .url(base720Url)
+                .header("User-Agent", "okhttp/4.9.0")
+                .build()
+            val content = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return null
+            val rewritten = castleFullHdPlaylistFrom(content) ?: return null
+            val firstSegment = castleFirstFullHdSegment(rewritten) ?: return null
+            val resolved = base720Url.toHttpUrlOrNull()?.resolve(firstSegment)?.toString() ?: firstSegment
+            if (!castleSegmentReachable(resolved)) return null
+            publishCastlePlaylist(rewritten)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not build CASTLE 1080p playlist: ${e.message}")
+            null
+        }
+    }
+
+    private fun castleSegmentReachable(segmentUrl: String): Boolean {
+        return try {
+            val head = Request.Builder()
+                .url(segmentUrl)
+                .head()
+                .header("User-Agent", "okhttp/4.9.0")
+                .build()
+            val headOk = httpClient.newCall(head).execute().use { it.isSuccessful }
+            if (headOk) return true
+            val range = Request.Builder()
+                .url(segmentUrl)
+                .header("User-Agent", "okhttp/4.9.0")
+                .header("Range", "bytes=0-1023")
+                .build()
+            httpClient.newCall(range).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -955,102 +1021,110 @@ object CastleNetworkClient {
         val matchedTrackObj = (0 until (tracks?.length() ?: 0)).mapNotNull { tracks?.optJSONObject(it) }
             .firstOrNull { it.optString("languageId").trim() == langId }
 
-        // Call getVideo2 (retry once on transient HTTP/code 500 bursts observed when switching audio rapidly).
-        val body = JSONObject().apply {
-            put("mode", "1")
-            put("appMarket", "GuanWang")
-            put("clientType", CLIENT_TYPE)
-            put("woolUser", "false")
-            put("apkSignKey", APK_SIGN_KEY)
-            put("androidVersion", "13")
-            put("movieId", targetMovieId)
-            put("episodeId", epId)
-            put("isNewUser", "true")
-            put("resolution", "2") // 720p base
-            put("packageName", PACKAGE_NAME)
-            if (!langId.isNullOrBlank()) {
-                val numeric = langId.toIntOrNull()
-                put("languageId", numeric ?: langId)
-            }
+        // CASTLE publishes per-episode resolution metadata (`episodes[].videos[]`).
+        // Only non-premium resolutions are requested directly: premium entries answer
+        // `permissionDenied` for a guest session. A real 1080p stream is still built
+        // below from the working 720p playlist's `/1080/` segment files when they load.
+        val publishedOptions = castleVideoOptions(foundEp?.optJSONArray("videos"))
+        val playableOptions = if (publishedOptions.isEmpty()) {
+            listOf(CastleVideoOption(2, "HD 720P", false), CastleVideoOption(1, "SD 480P", false))
+        } else {
+            publishedOptions.filter { !it.premium }
         }
-
-        var vidJson = executePost("film-api/v2.0.1/movie/getVideo2", emptyMap(), body)
-        var apiCode = vidJson.optInt("code", 200)
-        if (apiCode != 200) {
-            kotlinx.coroutines.delay(750)
-            vidJson = executePost("film-api/v2.0.1/movie/getVideo2", emptyMap(), body)
-            apiCode = vidJson.optInt("code", 200)
-        }
-        if (apiCode != 200) {
-            Log.w(TAG, "getVideo2 returned code=$apiCode for movie=$cleanId lang=$langId")
+        if (playableOptions.isEmpty()) {
+            Log.w(TAG, "No playable CASTLE resolution for movie=$cleanId (all listed resolutions are premium)")
             return@withContext PlayInfo()
         }
-        val streamData = vidJson.optJSONObject("data") ?: return@withContext PlayInfo()
-        if (streamData.optBoolean("inBlacklist", false) || streamData.optBoolean("permissionDenied", false)) {
-            Log.w(TAG, "getVideo2 blocked/denied for movie=$cleanId lang=$langId")
-            return@withContext PlayInfo()
+        val orderedOptions = buildList {
+            playableOptions.firstOrNull { it.code == 2 }?.let { add(it) }
+            playableOptions.filter { it.code != 2 }.forEach { add(it) }
         }
-        val baseVideoUrl = streamData.optString("videoUrl")
-        if (baseVideoUrl.isBlank()) return@withContext PlayInfo()
-
-        val isPreview = streamData.optBoolean("isPreview", false) || baseVideoUrl.contains("index_preview")
-        val playlists = mutableMapOf<String, ByteArray>()
-        fun preparePlaylist(url: String) {
-            if (isPreview) expandPreviewPlaylistInMemory(url)?.let { playlists[url] = it }
-        }
-        preparePlaylist(baseVideoUrl)
 
         val streams = mutableListOf<StreamItem>()
         val subtitles = mutableListOf<SubtitleItem>()
+        val playlists = mutableMapOf<String, ByteArray>()
+        var primaryData: JSONObject? = null
+        var primaryUrl = ""
 
-        // CASTLE's CDN only publishes the resolution the API returned. Other
-        // resolution paths can answer 403 or an error page, so each candidate
-        // is verified before it is offered for playback or download. This stops
-        // fake 1080p/480p options from appearing in the quality and download UI.
-        val baseQuality = when {
-            baseVideoUrl.contains("/2160/") -> "2160p"
-            baseVideoUrl.contains("/1440/") -> "1440p"
-            baseVideoUrl.contains("/1080/") -> "1080p"
-            baseVideoUrl.contains("/480/") -> "480p"
-            baseVideoUrl.contains("/360/") -> "360p"
-            else -> "720p"
-        }
-        fun probeVideoUrl(candidate: String): Boolean {
-            if (candidate.isBlank() || candidate == baseVideoUrl) return false
-            return try {
-                val probeReq = Request.Builder()
-                    .url(candidate)
-                    .head()
-                    .header("User-Agent", "okhttp/4.9.0")
-                    .build()
-                httpClient.newCall(probeReq).execute().use { resp ->
-                    if (!resp.isSuccessful || resp.code !in 200..299) return@use false
-                    val length = resp.header("Content-Length")?.toLongOrNull()
-                    if (length != null && length <= 0L) return@use false
-                    val type = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
-                    type.isBlank() || type.contains("mpegurl") || type.contains("video") ||
-                        type.contains("mp4") || type.contains("octet-stream")
+        for (option in orderedOptions) {
+            val body = JSONObject().apply {
+                put("mode", "1")
+                put("appMarket", "GuanWang")
+                put("clientType", CLIENT_TYPE)
+                put("woolUser", "false")
+                put("apkSignKey", APK_SIGN_KEY)
+                put("androidVersion", "13")
+                put("movieId", targetMovieId)
+                put("episodeId", epId)
+                put("isNewUser", "true")
+                put("resolution", option.code.toString())
+                put("packageName", PACKAGE_NAME)
+                if (!langId.isNullOrBlank()) {
+                    val numeric = langId.toIntOrNull()
+                    put("languageId", numeric ?: langId)
                 }
-            } catch (_: Exception) {
-                false
+            }
+
+            // Retry once on transient HTTP/code 500 bursts observed when switching audio rapidly.
+            var vidJson = executePost("film-api/v2.0.1/movie/getVideo2", emptyMap(), body)
+            var apiCode = vidJson.optInt("code", 200)
+            if (apiCode != 200) {
+                kotlinx.coroutines.delay(750)
+                vidJson = executePost("film-api/v2.0.1/movie/getVideo2", emptyMap(), body)
+                apiCode = vidJson.optInt("code", 200)
+            }
+            if (apiCode != 200) {
+                Log.w(TAG, "getVideo2 returned code=$apiCode for movie=$cleanId lang=$langId resolution=${option.code}")
+                continue
+            }
+            val streamDataForOption = vidJson.optJSONObject("data") ?: continue
+            if (streamDataForOption.optBoolean("inBlacklist", false) || streamDataForOption.optBoolean("permissionDenied", false)) {
+                Log.w(TAG, "getVideo2 blocked/denied for movie=$cleanId lang=$langId resolution=${option.code}")
+                continue
+            }
+            val videoUrl = streamDataForOption.optString("videoUrl")
+            if (videoUrl.isBlank()) continue
+
+            val isPreview = streamDataForOption.optBoolean("isPreview", false) || videoUrl.contains("index_preview")
+            if (isPreview) expandPreviewPlaylistInMemory(videoUrl)?.let { playlists[videoUrl] = it }
+
+            if (streams.none { it.url == videoUrl }) {
+                streams.add(StreamItem(quality = castleQualityLabel(videoUrl, option.label, option.code), url = videoUrl))
+            }
+            if (option.code == 2 || primaryData == null) {
+                primaryData = streamDataForOption
+                primaryUrl = videoUrl
             }
         }
 
-        if (baseVideoUrl.contains("/720/")) {
-            val candidate1080 = baseVideoUrl.replace("/720/", "/1080/")
-            if (probeVideoUrl(candidate1080)) {
-                streams.add(StreamItem(quality = "1080p", url = candidate1080))
-                preparePlaylist(candidate1080)
+        // CASTLE marks 1080p as Pro-only, so getVideo2 answers `permissionDenied` for the
+        // 1080p entry and the `/1080/` playlist file itself is signature-locked (HTTP 403).
+        // The `/1080/` segment files load with the 720p playlist's timestamp token. Fetch
+        // the working 720p playlist, rewrite its segment paths to `/1080/`, check one
+        // segment, and serve the new playlist from the local server.
+        val fullHdOption = publishedOptions.firstOrNull { it.code == 3 || it.label.contains("1080") }
+        if (fullHdOption != null && streams.none { (castleResolutionFromUrl(it.url) ?: 0) >= 1080 }) {
+            val base720 = streams.firstOrNull { it.url.contains("/720/") }
+            if (base720 != null) {
+                buildCastleFullHdPlaylist(base720.url)?.let { localUrl ->
+                    streams.add(
+                        0,
+                        StreamItem(
+                            quality = castleQualityLabel(localUrl, fullHdOption.label, fullHdOption.code),
+                            url = localUrl
+                        )
+                    )
+                }
             }
         }
-        streams.add(StreamItem(quality = baseQuality, url = baseVideoUrl))
-        if (baseVideoUrl.contains("/720/")) {
-            val candidate480 = baseVideoUrl.replace("/720/", "/480/")
-            if (probeVideoUrl(candidate480)) {
-                streams.add(StreamItem(quality = "480p", url = candidate480))
-                preparePlaylist(candidate480)
-            }
+
+        val streamData: JSONObject = primaryData ?: run {
+            Log.w(TAG, "CASTLE returned no playable stream for movie=$cleanId lang=$langId")
+            return@withContext PlayInfo()
         }
+        val orderedStreams = streams.sortedWith(
+            compareByDescending<StreamItem> { stream -> stream.quality.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        )
 
         // Subtitles (merge stream-level + track-level subtitles when available).
         val subsArr = streamData.optJSONArray("subtitles")
@@ -1078,14 +1152,14 @@ object CastleNetworkClient {
         }
 
         val audio = selection?.let {
-            val url = (it.audioUrl ?: streamData.audioUrl())?.takeUnless { url -> url == baseVideoUrl }
+            val url = (it.audioUrl ?: streamData.audioUrl())?.takeUnless { url -> url == primaryUrl }
             val responseId = streamData.optString("languageId").takeIf { value -> value.isNotBlank() && value != "null" }
             if (it.individual && responseId != null && responseId != it.id && url == null) {
                 return@withContext PlayInfo()
             }
             it.copy(audioUrl = url, individual = it.individual || (it.embeddedCount == 0 && responseId == it.id))
         }
-        PlayInfo(streamList = streams, subTitleList = subtitles, castleAudio = audio, castlePlaylists = playlists)
+        PlayInfo(streamList = orderedStreams, subTitleList = subtitles, castleAudio = audio, castlePlaylists = playlists)
     }
 
     private fun mapContentItem(item: JSONObject): MovieSubject? {
