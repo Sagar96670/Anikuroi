@@ -15,11 +15,11 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.anyfilm.app"
+    applicationId = "com.anikuroi.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 15
-    versionName = "4.10"
+    versionCode = 27
+    versionName = "4.22"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -85,6 +85,7 @@ dependencies {
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation("androidx.appcompat:appcompat:1.6.1")
+  implementation("com.unity3d.ads:unity-ads:4.18.0")
   // implementation(libs.androidx.camera.camera2)
   // implementation(libs.androidx.camera.core)
   // implementation(libs.androidx.camera.lifecycle)
@@ -107,6 +108,9 @@ dependencies {
   implementation(libs.coil.svg)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
+  implementation(libs.firebase.auth)
+  implementation(libs.play.services.auth)
+  implementation(libs.facebook.login)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
