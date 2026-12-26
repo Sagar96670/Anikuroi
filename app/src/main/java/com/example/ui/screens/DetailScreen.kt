@@ -79,6 +79,12 @@ import androidx.compose.ui.draw.rotate
 @Composable
 fun DetailScreen(viewModel: MovieViewModel) {
     val subject = viewModel.selectedSubject ?: return
+    LaunchedEffect(subject.id, subject.duration) {
+        android.util.Log.d(
+            "AniKuroiDurationTrace",
+            "DETAIL_METADATA subjectId=${subject.id} subject.duration=${subject.duration}"
+        )
+    }
     val isFav by viewModel.isFavoriteFlow(subject.id).collectAsState(false)
     val context = LocalContext.current
     var downloadOptions by remember(subject.id) { mutableStateOf<com.example.download.DownloadOptions?>(null) }
@@ -196,7 +202,6 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                     viewModel.showSupportDialog = true
                                 } else {
                                     openDownloadSheet(null)
-                                }
                             }) {
                                 Icon(
                                     imageVector = Icons.Filled.Download,
@@ -386,11 +391,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                     if (!subject.isTvShow && !viewModel.isLoadingEpisodes) {
                         Button(
                             onClick = {
-                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.showSupportDialog = true
-                                } else {
-                                    viewModel.selectMovieDirect()
-                                }
+                                viewModel.selectMovieDirect()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
                             modifier = Modifier
@@ -412,7 +413,6 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                     viewModel.showSupportDialog = true
                                 } else {
                                     openDownloadSheet(null)
-                                }
                             },
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = ObsidianCard,
@@ -519,11 +519,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 6.dp)
                                 .clickable {
-                                    if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                        viewModel.showSupportDialog = true
-                                    } else {
-                                        viewModel.selectEpisode(ep)
-                                    }
+                                    viewModel.selectEpisode(ep)
                                 }
                                 .background(ObsidianCard, RoundedCornerShape(8.dp))
                                 .padding(10.dp),
