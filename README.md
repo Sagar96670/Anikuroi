@@ -96,36 +96,23 @@ Enable Pages in the repository settings to serve it at
 
 ---
 
-## What's new in 5.1
+## What's new in 6.1
 
-- **New cinematic app intro** — a 2.7-second CV logo sequence with smooth transitions between Movies, Live TV and Downloads, expanding purple ambient effects and fourteen independently floating entertainment and sports icons
-- **Responsive intro design** — the logo, ambient circle and floating icons adapt to different Android screen sizes and orientations
-- **Improved app startup** — the app initialises while the intro plays, with no duplicate splash screen or colour flash
-- **Live TV fixes** — multiple previously unavailable channels now play, with improved channel loading and playback reliability
-- **Download fixes** — download pause and resume work correctly again
-- **Player improvements** — fixed pinch-to-zoom, fullscreen and screen-rotation issues, and improved playback compatibility
-- **General improvements** — performance, UI refinements and stability fixes
-- Saved data, providers and the in-app updater mechanism are unchanged
+- **Castle 1080p support** — added 1080p quality support for Castle
+- **Improved MovieBox playback** — playback reliability and compatibility improvements
+- **Better YouTube Music search** — live results, remix discovery and a YouTube-first search option
+- **More reliable music playback** — direct Opus/AAC playback with HLS fallback
+- **Smarter Up Next** — search selections now start relevant radio recommendations instead of queuing search-result rows
+- **Improved music recommendations** — personalised mixes for signed-in users and liked-songs synchronisation
+- **Optional YouTube Music sign-in** — includes Smart Download for liked songs
+- **Updated Music Settings** — refreshed layout, source logos and scrollable update notes
 
----
+## What's new in 6.0
 
-## What's new in 4.7.1
-
-- Seek Lock hides with the playback controls and reappears when the controls are revealed
-- Existing online and offline player gestures and playback behavior remain unchanged
-- No provider, subtitle, or application data changes
-- Update downloads are verified for package, version, and signing compatibility before installation
-
----
-
-## What's new in 4.7
-
-- **Midnight Amethyst liquid glass** — native translucent glass surfaces across Home, Search, Details, Library and Live TV
-- **CineVault wordmark and liquid navigation** — a stable brand lockup and draggable bottom navigation with spring motion
-- **Branded loading and buffering** — the CineVault-to-Play transition and compact buffering morph
-- **Player gestures and HUDs** — brightness, media-volume and horizontal seek gestures with glass overlays
-- **Seek Lock** — lock accidental seek gestures during online and offline playback
-- **Compatibility preserved** — Android 7.0+, existing providers and playback behavior remain unchanged
+- **CineMusic** — JioSaavn and YouTube Music integration with music downloads, lyrics and Auto Queue
+- **Audio controls** — 6-band equaliser, Extra Bass, Surround, Crossfade, Sleep Timer and Karaoke
+- **Live Radio and Podcasts** — discovery, listening and downloads
+- **Refined Liquid Glass UI** — visual refinements with separate Movie and Music settings
 
 ---
 
