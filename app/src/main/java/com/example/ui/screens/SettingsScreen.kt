@@ -1030,7 +1030,7 @@ fun SettingsScreen(
                                                     fontSize = 14.sp,
                                                     fontWeight = if (isPhoneSelected) FontWeight.SemiBold else FontWeight.Normal
                                                 )
-                                                val sub = if (internalFree.isNotEmpty()) "Movies/AnyFilm ($internalFree)" else "Movies/AnyFilm"
+                                                val sub = if (internalFree.isNotEmpty()) "Movies/AniKuroi ($internalFree)" else "Movies/AniKuroi"
                                                 Text(sub, color = TextSecondary, fontSize = 11.sp)
                                             }
                                         }
@@ -1601,7 +1601,7 @@ fun SettingsScreen(
                 if (showSettingsTelegramDialog) {
                     TelegramJoinDialog(
                         onDismiss = { showSettingsTelegramDialog = false },
-                        telegramUrl = "https://t.me/AnyFilmOfficial"
+                        telegramUrl = "https://t.me/AnimeVerse_Hindi_HD"
                     )
                 }
 
@@ -1782,18 +1782,10 @@ fun SettingsScreen(
                                 )
                                 providers.forEach { prov ->
                                     val isSelected = viewModel.activeProvider == prov.first
-                                    val isMovieBox = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX
-                                    val isUnlocked = isMovieBox || viewModel.refreshPremiumUnlockStatus()
-
+                                    // All providers are directly selectable; sponsor/pass gating is removed.
                                     val onSelect = {
-                                        if (isUnlocked) {
-                                            viewModel.switchProvider(prov.first)
-                                            showProviderDialog = false
-                                        } else {
-                                            viewModel.pendingProviderSwitch = prov.first
-                                            viewModel.showSupportDialog = true
-                                            showProviderDialog = false
-                                        }
+                                        viewModel.switchProvider(prov.first)
+                                        showProviderDialog = false
                                     }
 
                                     Row(
@@ -1822,31 +1814,7 @@ fun SettingsScreen(
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
-                                                if (!isMovieBox && viewModel.remoteAdsEnabled) {
-                                                    if (isUnlocked) {
-                                                        Text(
-                                                            text = "Unlocked (${viewModel.getRemainingUnlockTimeFormatted()})",
-                                                            fontSize = 11.sp,
-                                                            color = Color(0xFF4CAF50),
-                                                            fontWeight = FontWeight.Medium
-                                                        )
-                                                    } else {
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.Lock,
-                                                                contentDescription = "Locked",
-                                                                tint = TextSecondary,
-                                                                modifier = Modifier.size(11.dp)
-                                                            )
-                                                            Spacer(modifier = Modifier.width(3.dp))
-                                                            Text(
-                                                                text = "12h Pass (Free)",
-                                                                fontSize = 11.sp,
-                                                                color = TextSecondary
-                                                            )
-                                                        }
-                                                    }
-                                                }
+
                                             }
                                         }
                                         RadioButton(
