@@ -168,7 +168,11 @@ object UnityAdsController {
     }
 
     private fun finishOnMain(callback: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) callback()
-        else mainHandler.post(callback)
+        val safeCallback = Runnable {
+            runCatching { callback() }
+                .onFailure { Log.e(TAG, "Ad completion callback failed; playback must remain fail-open", it) }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) safeCallback.run()
+        else mainHandler.post(safeCallback)
     }
 }
