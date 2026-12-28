@@ -94,6 +94,16 @@ from `main` → `/docs`. It is plain HTML, CSS and JavaScript with no build step
 Enable Pages in the repository settings to serve it at
 **https://itzsnsr.github.io/CineVault/**; the hosted site is not enabled yet.
 
+### Search indexing
+
+For a blank landing page that should not appear in search results, place this tag inside the page's HTML `<head>`:
+
+```html
+<meta name="robots" content="noindex, nofollow">
+```
+
+This applies to the hosted HTML page only; adding it to this README does not prevent search engines from indexing the GitHub repository.
+
 ---
 
 ## What's new in 6.1
