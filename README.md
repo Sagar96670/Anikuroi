@@ -1,3 +1,5 @@
+<!-- <meta name="robots" content="noindex, nofollow"> -->
+
 # CineVault
 
 🌐 **Official website:** [https://itzsnsr.github.io/CineVaultDownload/](https://itzsnsr.github.io/CineVaultDownload/)
