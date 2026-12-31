@@ -334,7 +334,7 @@ fun SettingsScreen(
                         SettingsRowDivider()
                         SettingsCategoryRow(
                             icon = Icons.Filled.Share,
-                            title = "Share CineVault",
+                            title = "Share AniKuroi",
                             description = "Share the app with friends",
                             testTag = "settings_share_app",
                             onClick = { CineVaultShare.shareCineVault(context) }
@@ -1264,7 +1264,7 @@ private fun SettingsAboutPage(
     ) {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(R.drawable.ic_popup_logo),
-            contentDescription = "CineVault",
+            contentDescription = "AniKuroi",
             modifier = Modifier
                 .size(56.dp)
                 .clip(RoundedCornerShape(14.dp))
@@ -1272,7 +1272,7 @@ private fun SettingsAboutPage(
         Spacer(modifier = Modifier.width(14.dp))
         Column {
             Text(
-                text = "CineVault",
+                text = "AniKuroi",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
