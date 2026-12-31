@@ -125,7 +125,7 @@ object CineVaultShare {
     }
 
     fun appShareMessage(): String =
-        "Discover movies, series, anime, Live TV, music and radio on CineVault.\n$WEBSITE"
+        "Discover movies, series, anime, Live TV, music and radio on AniKuroi.\n$WEBSITE"
 
     fun titleShareMessage(
         title: String,
@@ -141,7 +141,7 @@ object CineVaultShare {
         }
         val titleLine = if (cleanYear != null) "$cleanTitle ($cleanYear)" else cleanTitle
         val link = if (contentId.isNotBlank()) watchUrl(provider, contentId, type, episodeId) else WEBSITE
-        return "Watch $titleLine on CineVault.\nSource: ${providerLabel(provider)}\n$link"
+        return "Watch $titleLine on AniKuroi.\nSource: ${providerLabel(provider)}\n$link"
     }
 
     fun musicShareMessage(
@@ -155,7 +155,7 @@ object CineVaultShare {
         val cleanArtist = artist.trim()
         val label = if (cleanArtist.isNotEmpty()) "$cleanTitle — $cleanArtist" else cleanTitle
         val link = if (contentId.isNotBlank()) musicUrl(provider, contentId, type) else WEBSITE
-        return "Listen to $label on CineVault.\nSource: ${providerLabel(provider)}\n$link"
+        return "Listen to $label on AniKuroi.\nSource: ${providerLabel(provider)}\n$link"
     }
 
     fun radioShareMessage(
@@ -166,11 +166,11 @@ object CineVaultShare {
         val cleanName = stationName.trim().ifEmpty { "Live Radio" }
         val label = if (country.isNotBlank()) "$cleanName (${country.trim()})" else cleanName
         val link = if (stationUuid.isNotBlank()) radioUrl(stationUuid) else WEBSITE
-        return "Listen live to $label on CineVault Radio.\n$link"
+        return "Listen live to $label on AniKuroi Radio.\n$link"
     }
 
     fun shareCineVault(context: Context) {
-        shareText(context, appShareMessage(), chooserTitle = "Share CineVault")
+        shareText(context, appShareMessage(), chooserTitle = "Share AniKuroi")
     }
 
     fun shareTitle(
