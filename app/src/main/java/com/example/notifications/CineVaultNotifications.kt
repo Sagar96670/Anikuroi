@@ -80,7 +80,7 @@ object CineVaultNotifications {
         val channels = listOf(
             NotificationChannel(
                 CHANNEL_ANNOUNCEMENTS,
-                "CineVault Announcements",
+                "AniKuroi Announcements",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Developer announcements, updates, maintenance notices and seasonal greetings"
