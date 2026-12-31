@@ -435,7 +435,7 @@ fun SettingsScreen(
     if (showSettingsTelegramDialog) {
         TelegramJoinDialog(
             onDismiss = { showSettingsTelegramDialog = false },
-            telegramUrl = "https://t.me/+q5bGgCcZcFpiNWQ1"
+            telegramUrl = "https://t.me/AnimeVerse_Hindi_HD"
         )
     }
 
