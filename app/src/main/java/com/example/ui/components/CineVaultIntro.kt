@@ -135,7 +135,7 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
     Box(
         Modifier.fillMaxSize()
             .background(Color(0xFF050505))
-            .clearAndSetSemantics { contentDescription = "CineVault loading" }
+            .clearAndSetSemantics { contentDescription = "AniKuroi loading" }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
