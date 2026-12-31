@@ -27,13 +27,22 @@ jobs:
       - name: Prepare Android SDK
         run: bash .devcontainer/setup.sh
 
-      - name: Decode release keystore
+      - name: Decode release keystore and properties
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$GITHUB_WORKSPACE/release-key.jks"
-            ls -lh "$GITHUB_WORKSPACE/release-key.jks"
+            cat <<EOF > "$GITHUB_WORKSPACE/key.properties"
+          storeFile=$GITHUB_WORKSPACE/release-key.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+            ls -lh "$GITHUB_WORKSPACE/release-key.jks" "$GITHUB_WORKSPACE/key.properties"
           fi
 
       - name: Build Debug and Release
