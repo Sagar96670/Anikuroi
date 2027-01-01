@@ -1133,11 +1133,12 @@ fun ForceUpdateFullScreen(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxWidth()
         ) {
-            // Standalone App Logo sitting cleanly on dark background
-            Image(
-                painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "AniKuroi",
-                modifier = Modifier.size(100.dp)
+            Text(
+                text = "AniKuroi",
+                color = TextPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
             )
 
             Spacer(modifier = Modifier.height(24.dp))
