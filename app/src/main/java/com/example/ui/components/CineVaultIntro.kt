@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -152,14 +151,11 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
             contentAlignment = Alignment.Center,
         ) {
             val centerSize = minOf(maxWidth, maxHeight) * 0.6325f
-            Text(
-                text = "AniKuroi",
-                color = Color.White,
-                fontSize = 42.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-1.4).sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.size(centerSize).wrapContentSize(Alignment.Center)
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.anikuroi_logo),
+                contentDescription = "AniKuroi",
+                modifier = Modifier.size(centerSize),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
             )
             if (icons != null) {
                 Canvas(Modifier.fillMaxSize()) {
