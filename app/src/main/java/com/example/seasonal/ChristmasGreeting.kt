@@ -56,7 +56,7 @@ fun ChristmasGreetingDialog(onDismiss: () -> Unit) {
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Warm wishes from CineVault & SNSR",
+                    text = "Warm wishes from AniKuroi & SNSR",
                     fontSize = 14.sp,
                     color = palette.textSecondary,
                     textAlign = TextAlign.Center
