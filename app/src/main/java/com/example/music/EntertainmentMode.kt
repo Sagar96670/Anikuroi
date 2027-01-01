@@ -47,7 +47,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 enum class EntertainmentMode(val id: String, val label: String) {
-    CINEMA("cinema", "CineVault"),
+    CINEMA("cinema", "AniKuroi"),
     MUSIC("music", "CineMusic");
 
     fun toggled(): EntertainmentMode = if (this == CINEMA) MUSIC else CINEMA
@@ -89,7 +89,7 @@ object EntertainmentModeStore {
 /**
  * Issue 35 header wordmark + compact visible two-way segmented switch (`[Movie | Music]`).
  * - Movie is ALWAYS left; Music is ALWAYS right.
- * - Retains CineVault / CineMusic wordmark (with CineMusic's green Music lettering).
+ * - Uses the AniKuroi / CineMusic wordmarks.
  * - Active segment highlighted with the user's selected accent; restrained transition
  *   that becomes static when animations are disabled.
  */
