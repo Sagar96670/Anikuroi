@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.seasonal.SeasonalBrandLogo
-import com.example.ui.components.CineMusicWordmark
 import com.example.ui.theme.Appearance
 import com.example.ui.theme.CineHaptics
 import com.example.ui.theme.TextPrimary
@@ -48,7 +47,7 @@ import com.example.ui.theme.TextSecondary
 
 enum class EntertainmentMode(val id: String, val label: String) {
     CINEMA("cinema", "AniKuroi"),
-    MUSIC("music", "CineMusic");
+    MUSIC("music", "AniKuroi Music");
 
     fun toggled(): EntertainmentMode = if (this == CINEMA) MUSIC else CINEMA
 
@@ -114,7 +113,14 @@ fun ModeHeaderWithSwapPill(
         if (mode == EntertainmentMode.CINEMA) {
             SeasonalBrandLogo(fontSize = fontSize)
         } else {
-            CineMusicWordmark(fontSize = fontSize)
+            Text(
+                text = "AniKuroi",
+                color = TextPrimary,
+                fontSize = fontSize,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.6).sp,
+                maxLines = 1
+            )
         }
         Spacer(Modifier.width(if (compactPill) 6.dp else 8.dp))
         Row(
