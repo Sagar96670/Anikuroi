@@ -949,7 +949,7 @@ fun PrivacyWarningDialog(onDismiss: () -> Unit) {
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "CineVault uses third-party services for your history, watchlist and profile sync. For your safety, please use a secondary email address \u2014 or use the app without signing in.",
+                    text = "AniKuroi uses third-party services for your history, watchlist and profile sync. For your safety, please use a secondary email address \u2014 or use the app without signing in.",
                     color = TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -976,7 +976,7 @@ fun PrivacyWarningDialog(onDismiss: () -> Unit) {
 @Composable
 fun TelegramJoinDialog(
     onDismiss: () -> Unit,
-    telegramUrl: String = "https://t.me/+q5bGgCcZcFpiNWQ1"
+    telegramUrl: String = "https://t.me/AnimeVerse_Hindi_HD"
 ) {
     val context = LocalContext.current
 
@@ -1004,12 +1004,14 @@ fun TelegramJoinDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // App Logo sitting cleanly on dark background
-                Image(
-                    painter = painterResource(id = R.drawable.ic_popup_logo),
-                    contentDescription = "CineVault Logo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(76.dp)
+                // Text-only AniKuroi brand mark; do not show the previous CV artwork.
+                Text(
+                    text = "AniKuroi",
+                    color = TextPrimary,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    letterSpacing = (-0.8).sp
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -1017,9 +1019,9 @@ fun TelegramJoinDialog(
                 // Title
                 Text(
                     text = buildAnnotatedString {
-                        append("Cine")
+                        append("Ani")
                         withStyle(SpanStyle(color = AccentContent)) {
-                            append("Vault")
+                            append("Kuroi")
                         }
                         append(" Community")
                     },
@@ -1033,7 +1035,7 @@ fun TelegramJoinDialog(
 
                 // Subtitle / Description
                 Text(
-                    text = "Join the CineVault community \u2014 get early access, request titles, and hear about new features first.",
+                    text = "Join the AniKuroi community \u2014 get updates, share suggestions, and hear about new features first.",
                     color = TextSecondary,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
@@ -1135,7 +1137,7 @@ fun ForceUpdateFullScreen(
             // Standalone App Logo sitting cleanly on dark background
             Image(
                 painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "CineVault",
+                contentDescription = "AniKuroi",
                 modifier = Modifier.size(100.dp)
             )
 
@@ -2267,7 +2269,7 @@ fun MainContent(viewModel: MovieViewModel) {
                     prefs.edit().putLong("last_telegram_prompt_timestamp", System.currentTimeMillis()).apply()
                     showTelegramDialog = false
                 },
-                telegramUrl = "https://t.me/+q5bGgCcZcFpiNWQ1"
+                telegramUrl = "https://t.me/AnimeVerse_Hindi_HD"
             )
         }
     }
@@ -7143,7 +7145,7 @@ fun DownloadScreen(viewModel: MovieViewModel, onExploreContent: () -> Unit = {})
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "CineVault Player",
+                                    text = "AniKuroi Player",
                                     color = TextPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
