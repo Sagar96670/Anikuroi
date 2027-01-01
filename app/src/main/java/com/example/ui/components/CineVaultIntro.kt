@@ -27,6 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -147,10 +152,14 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
             contentAlignment = Alignment.Center,
         ) {
             val centerSize = minOf(maxWidth, maxHeight) * 0.6325f
-            LottieAnimation(
-                composition = composition,
-                progress = { (elapsed.longValue.toFloat() / INTRO_MS).coerceIn(0f, 1f) },
-                modifier = Modifier.size(centerSize),
+            Text(
+                text = "AniKuroi",
+                color = Color.White,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.4).sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.size(centerSize).wrapContentSize(Alignment.Center)
             )
             if (icons != null) {
                 Canvas(Modifier.fillMaxSize()) {
