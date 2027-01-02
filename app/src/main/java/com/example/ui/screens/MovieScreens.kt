@@ -3812,6 +3812,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val playInfo = viewModel.playInfo ?: return
     val subject = viewModel.selectedSubject ?: return
     val context = LocalContext.current
+    val entry = viewModel.playbackEntry ?: return
     // Per-media player-session ledger. Episodes never enter this movie-only controller.
     val movieAdHandled = remember(entry.id) { mutableSetOf<String>() }
     var movieAdShowing by remember(entry.id) { mutableStateOf(false) }
@@ -3820,7 +3821,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val rawUrl = selectedStream?.url ?: ""
     val streamUrl = if (rawUrl == "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4") "" else rawUrl
     val selectedCookie = selectedStream?.cookie ?: ""
-    val entry = viewModel.playbackEntry ?: return
     val castle = entry.historyProvider == com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE
     val castleAudio = playInfo.castleAudio
     val inParty = remember(entry) { viewModel.activeW2GRoom != null }
