@@ -4703,11 +4703,11 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Movie-only pre-roll: wait for a valid duration/READY state, pause at the exact
-    // current position, and resume the same media position regardless of ad outcome.
+    // Movie-only pre-roll: wait for Media3 READY, not ViewModel.isPlaying.
+    // The latter is updated by ExoPlayer's pause callback and can otherwise create
+    // a deadlock where neither the ad nor the movie ever starts.
     LaunchedEffect(exoPlayer, entry.id, subject.isTvShow) {
         if (subject.isTvShow || movieAdHandled.contains("PRE_ROLL")) return@LaunchedEffect
-        while (!viewModel.isPlaying) delay(100)
         while (exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY &&
             exoPlayer.playbackState != androidx.media3.common.Player.STATE_ENDED) {
             delay(100)
@@ -4715,21 +4715,18 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         if (exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY ||
             movieAdHandled.contains("PRE_ROLL")) return@LaunchedEffect
 
-        val durationAtStart = exoPlayer.duration
         movieAdHandled.add("PRE_ROLL")
-        if (durationAtStart <= 0L) {
-            // Unknown duration: skip ads rather than interrupting playback.
-            exoPlayer.playWhenReady = viewModel.isPlaying
+        val savedPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+        // Movie screens are configured to autoplay. Do not derive this from isPlaying:
+        // it may have been set false by the intentional pre-roll pause.
+        val shouldResume = true
+        val activity = context as? android.app.Activity
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            viewModel.isPlaying = true
+            exoPlayer.playWhenReady = true
             return@LaunchedEffect
         }
 
-        val savedPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val shouldResume = viewModel.isPlaying
-        val activity = context as? android.app.Activity
-        if (activity == null || activity.isFinishing || activity.isDestroyed) {
-            exoPlayer.playWhenReady = shouldResume
-            return@LaunchedEffect
-        }
         movieAdShowing = true
         exoPlayer.pause()
         try {
@@ -4739,9 +4736,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         } finally {
             if (exoPlayer.currentMediaItem?.mediaId == entry.id) {
                 exoPlayer.seekTo(savedPosition)
+                movieAdShowing = false
+                viewModel.isPlaying = shouldResume
                 exoPlayer.playWhenReady = shouldResume
+            } else {
+                movieAdShowing = false
             }
-            movieAdShowing = false
         }
     }
 
