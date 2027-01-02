@@ -10,6 +10,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -108,6 +114,14 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
         runCatching { FloatingIcons.read(context) }.getOrNull()
     }
     val elapsed = remember { mutableLongStateOf(0L) }
+    val logoScale = remember { Animatable(0.72f) }
+    val logoAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        logoAlpha.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+        logoScale.animateTo(1.08f, tween(durationMillis = 760, easing = FastOutSlowInEasing))
+        logoScale.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+    }
 
     LaunchedEffect(state) {
         if (state.shownAt == 0L) state.shownAt = SystemClock.elapsedRealtime()
@@ -154,8 +168,15 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(R.drawable.anikuroi_logo),
                 contentDescription = "AniKuroi",
-                modifier = Modifier.size(centerSize),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                modifier = Modifier
+                    .size(centerSize * 1.08f)
+                    .clip(CircleShape)
+                    .graphicsLayer {
+                        scaleX = logoScale.value
+                        scaleY = logoScale.value
+                        alpha = logoAlpha.value
+                    },
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
             if (icons != null) {
                 Canvas(Modifier.fillMaxSize()) {
