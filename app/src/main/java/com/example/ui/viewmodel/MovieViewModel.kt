@@ -785,129 +785,15 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates(isManualCheck: Boolean = false, onComplete: ((Boolean, String) -> Unit)? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (isManualCheck) isCheckingUpdate = true
-            try {
-                // Endpoints: jsDelivr CDN first for speed & reliability, raw GitHub as fallback
-                val endpoints = listOf(
-                    String(android.util.Base64.decode("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L2doL2l0elNOU1IvQ2luZVZhdWx0QG1haW4vdmVyc2lvbi5qc29u", android.util.Base64.DEFAULT), Charsets.UTF_8).trim(),
-                    String(android.util.Base64.decode("aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL2l0elNOU1IvQ2luZVZhdWx0L21haW4vdmVyc2lvbi5qc29u", android.util.Base64.DEFAULT), Charsets.UTF_8).trim()
-                )
-
-                val client = okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
-
-                var bodyString: String? = null
-                var bestVersionCode = -1
-                for (targetUrl in endpoints) {
-                    try {
-                        val finalUrl = if (targetUrl.contains("jsdelivr")) "$targetUrl?t=${System.currentTimeMillis()}" else targetUrl
-                        val request = okhttp3.Request.Builder()
-                            .url(finalUrl)
-                            .header("User-Agent", "CineVaultApp")
-                            .header("Cache-Control", "no-cache")
-                            .build()
-
-                        client.newCall(request).execute().use { response ->
-                            if (response.isSuccessful) {
-                                val candidateBody = response.body?.string()
-                                if (!candidateBody.isNullOrBlank()) {
-                                    // A CDN can lag behind main; never let a stale copy mask a newer release.
-                                    val candidateCode = try {
-                                        org.json.JSONObject(candidateBody).optInt("versionCode", 0)
-                                    } catch (_: Exception) {
-                                        0
-                                    }
-                                    if (bodyString.isNullOrBlank() || candidateCode > bestVersionCode) {
-                                        bodyString = candidateBody
-                                        bestVersionCode = candidateCode
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // Fallback to next candidate endpoint
-                    }
-                }
-
-                if (!bodyString.isNullOrBlank()) {
-                    val json = org.json.JSONObject(bodyString)
-
-                    val remoteVersionName = json.optString("versionName", "").trim()
-                    val remoteVersionCode = json.optInt("versionCode", 0)
-                    val forceUpdate = json.optBoolean("forceUpdate", false)
-                    val changelog = json.optString("changelog", "").trim()
-                    val downloadUrl = json.optString("downloadUrl", "").trim()
-
-                    val currentVersionCode = try {
-                        val pInfo = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pInfo.longVersionCode.toInt() else pInfo.versionCode
-                    } catch (e: Exception) { 2 }
-
-                    val currentVersionName = try {
-                        getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "2.0"
-                    } catch (e: Exception) { "2.0" }
-
-                    val hasNewerVersion = remoteVersionCode > currentVersionCode
-
-                    if (hasNewerVersion && downloadUrl.isNotEmpty()) {
-                        val prefsManager = android.preference.PreferenceManager.getDefaultSharedPreferences(getApplication<Application>())
-                        val lastDismissedMillis = prefsManager.getLong("last_update_dismissed_timestamp", 0L)
-                        val fiveDaysMillis = 5L * 24 * 60 * 60 * 1000 // 5 days cooldown
-                        val isCooldownPassed = (System.currentTimeMillis() - lastDismissedMillis) >= fiveDaysMillis
-
-                        // Force updates always show; optional updates obey the 5-day cooldown unless manually checked from settings
-                        if (forceUpdate || isManualCheck || isCooldownPassed) {
-                            withContext(Dispatchers.Main) {
-                                availableUpdateInfo = AppUpdateInfo(
-                                    latestVersionName = remoteVersionName.ifEmpty { "v$remoteVersionCode" },
-                                    latestVersionCode = remoteVersionCode,
-                                    changelog = changelog,
-                                    downloadUrl = downloadUrl,
-                                    isForceUpdate = forceUpdate
-                                )
-                                onComplete?.invoke(true, "New update v$remoteVersionName available!")
-                            }
-                        }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            availableUpdateInfo = null
-                            if (isManualCheck) {
-                                onComplete?.invoke(false, "You are using the latest version ($currentVersionName)")
-                            }
-                        }
-                    }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        if (isManualCheck) onComplete?.invoke(false, "Unable to reach update server. Check your internet connection.")
-                    }
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    if (isManualCheck) onComplete?.invoke(false, "Unable to reach update server. Check your internet connection.")
-                }
-            } finally {
-                withContext(Dispatchers.Main) {
-                    isCheckingUpdate = false
-                }
+        // This fork must never query the original CineVault/GitLab update service.
+        // Keep the settings callback harmless, but do not surface remote update prompts.
+        viewModelScope.launch(Dispatchers.Main) {
+            availableUpdateInfo = null
+            if (isManualCheck) {
+                isCheckingUpdate = false
+                onComplete?.invoke(false, "AniKuroi updates are not available from the original app server.")
             }
         }
-    }
-
-    private fun isVersionGreater(remote: String, local: String): Boolean {
-        if (remote.isEmpty() || local.isEmpty()) return false
-        val rParts = remote.split(".").mapNotNull { it.filter { char -> char.isDigit() }.toIntOrNull() }
-        val lParts = local.split(".").mapNotNull { it.filter { char -> char.isDigit() }.toIntOrNull() }
-        val maxLen = maxOf(rParts.size, lParts.size)
-        for (i in 0 until maxLen) {
-            val rVal = rParts.getOrElse(i) { 0 }
-            val lVal = lParts.getOrElse(i) { 0 }
-            if (rVal > lVal) return true
-            if (rVal < lVal) return false
-        }
-        return false
     }
 
     fun downloadAndInstallUpdate(context: android.content.Context, downloadUrl: String) {
