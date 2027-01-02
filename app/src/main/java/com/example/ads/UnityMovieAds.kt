@@ -41,6 +41,8 @@ object UnityMovieAds {
         synchronized(this) {
             if (initStarted || UnityAds.isInitialized) return
             initStarted = true
+            // Request contextual/non-behavioral ads; do not enable personalized targeting here.
+            UnityAds.nonBehavioral = true
             val config = InitializationConfiguration.Builder(GAME_ID)
                 .withTestMode(false)
                 .build()
