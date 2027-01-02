@@ -6,11 +6,9 @@ import android.util.Log
 import com.unity3d.ads.InitializationConfiguration
 import com.unity3d.ads.InitializationListener
 import com.unity3d.ads.InterstitialAd
-import com.unity3d.ads.InterstitialLoadListener
 import com.unity3d.ads.InterstitialShowListener
 import com.unity3d.ads.LoadConfiguration
 import com.unity3d.ads.RewardedAd
-import com.unity3d.ads.RewardedLoadListener
 import com.unity3d.ads.RewardedShowListener
 import com.unity3d.ads.ShowConfiguration
 import com.unity3d.ads.ShowFinishState
@@ -58,12 +56,12 @@ object UnityMovieAds {
             suspendCancellableCoroutine<RewardedAd?> { continuation ->
                 try {
                     val config = LoadConfiguration.Builder(REWARDED_PLACEMENT).build()
-                    RewardedAd.load(config, RewardedLoadListener { ad, error ->
+                    RewardedAd.load(config) { ad, error ->
                         if (continuation.isActive) {
                             if (error != null) Log.w(TAG, "Rewarded load failed: ${error.message}")
                             continuation.resume(ad)
                         }
-                    })
+                    }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Rewarded load exception", t)
                     if (continuation.isActive) continuation.resume(null)
@@ -82,12 +80,12 @@ object UnityMovieAds {
             suspendCancellableCoroutine<InterstitialAd?> { continuation ->
                 try {
                     val config = LoadConfiguration.Builder(INTERSTITIAL_PLACEMENT).build()
-                    InterstitialAd.load(config, InterstitialLoadListener { ad, error ->
+                    InterstitialAd.load(config) { ad, error ->
                         if (continuation.isActive) {
                             if (error != null) Log.w(TAG, "Interstitial load failed: ${error.message}")
                             continuation.resume(ad)
                         }
-                    })
+                    }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Interstitial load exception", t)
                     if (continuation.isActive) continuation.resume(null)
@@ -105,7 +103,7 @@ object UnityMovieAds {
         withTimeoutOrNull(SHOW_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
                 try {
-                    ad.show(ShowConfiguration.Builder().build(), object : RewardedShowListener {
+                    ad.show(activity, ShowConfiguration.Builder().build(), object : RewardedShowListener {
                         override fun onStarted(unityAd: RewardedAd) {}
                         override fun onClicked(unityAd: RewardedAd) {}
                         override fun onCompleted(unityAd: RewardedAd, state: ShowFinishState) {
@@ -128,7 +126,7 @@ object UnityMovieAds {
         withTimeoutOrNull(SHOW_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
                 try {
-                    ad.show(ShowConfiguration.Builder().build(), object : InterstitialShowListener {
+                    ad.show(activity, ShowConfiguration.Builder().build(), object : InterstitialShowListener {
                         override fun onStarted(unityAd: InterstitialAd) {}
                         override fun onClicked(unityAd: InterstitialAd) {}
                         override fun onCompleted(unityAd: InterstitialAd, state: ShowFinishState) {
