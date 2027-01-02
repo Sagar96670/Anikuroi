@@ -4470,8 +4470,10 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 exoPlayer.setPlaybackSpeed(restoreSpeed)
             }
             if (!sameEpisode) {
-                // Hold a movie at the opening frame until its one pre-roll attempt has
-                // completed (or failed open). Episode startup is unchanged.
+                // Movies autoplay as soon as their player page opens. Keep the opening
+                // frame paused only while the pre-roll is being attempted; episodes
+                // retain their existing startup behavior.
+                if (!subject.isTvShow) viewModel.isPlaying = true
                 exoPlayer.playWhenReady = if (!subject.isTvShow && !movieAdHandled.contains("PRE_ROLL")) {
                     false
                 } else {
@@ -4490,10 +4492,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Play/Pause sync. An active full-screen ad owns playback: never let a
-    // Compose/ViewModel state update restart the movie underneath the ad.
+    // Play/Pause sync. Keep a new movie paused until its pre-roll attempt has
+    // finished, and never let state updates restart the movie underneath an ad.
     LaunchedEffect(exoPlayer, viewModel.isPlaying, movieAdShowing) {
-        if (movieAdShowing) {
+        val waitingForMoviePreRoll = !subject.isTvShow &&
+            !movieAdHandled.contains("PRE_ROLL")
+        if (movieAdShowing || waitingForMoviePreRoll) {
             if (exoPlayer.playWhenReady) exoPlayer.pause()
         } else if (viewModel.isPlaying != exoPlayer.playWhenReady) {
             exoPlayer.playWhenReady = viewModel.isPlaying
