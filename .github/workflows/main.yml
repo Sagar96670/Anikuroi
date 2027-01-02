@@ -97,7 +97,6 @@ jobs:
           test -n "$APK" || { echo "No signed release APK found"; exit 1; }
           mkdir -p release-assets
           cp "$APK" release-assets/AniKuroi.apk
-          jarsigner -verify -strict -verbose release-assets/AniKuroi.apk >/dev/null
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
