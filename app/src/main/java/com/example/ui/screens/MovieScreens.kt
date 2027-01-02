@@ -1116,8 +1116,7 @@ fun ForceUpdateFullScreen(
     transferLabel: String,
     isDownloadFailed: Boolean,
     onUpdateClick: () -> Unit,
-    onCancelClick: () -> Unit,
-    onGoToDownloads: () -> Unit
+    onCancelClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -1267,14 +1266,7 @@ fun ForceUpdateFullScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                LiquidGlassSecondaryButton(
-                    text = "Watch Offline Downloads",
-                    icon = Icons.Filled.DownloadDone,
-                    onClick = onGoToDownloads,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                )
+                // Mandatory update screen intentionally has no skip/bypass action.
             }
         }
     }
@@ -2205,30 +2197,45 @@ fun MainContent(viewModel: MovieViewModel) {
             }
         }
 
-        // In-App Smart/Force Update Screen
-        val updateInfo = viewModel.availableUpdateInfo
-        if (updateInfo != null && viewModel.playInfo == null) {
-            if (updateInfo.isForceUpdate) {
-                if (activeTab != "download") {
-                    ForceUpdateFullScreen(
-                        updateInfo = updateInfo,
-                        isDownloading = viewModel.isDownloadingUpdate,
-                        progress = viewModel.updateDownloadProgress,
-                        statusText = viewModel.updateStatusMessage,
-                        transferLabel = viewModel.updateTransferLabel(),
-                        isDownloadFailed = viewModel.updateDownloadFailed,
-                        onUpdateClick = {
-                            viewModel.downloadAndInstallUpdate(context, updateInfo.downloadUrl)
-                        },
-                        onCancelClick = {
-                            viewModel.cancelUpdateDownload()
-                        },
-                        onGoToDownloads = {
-                            setActiveTab("download")
-                        }
+        // Check the repository's own update metadata before allowing app use.
+        if (viewModel.isCheckingUpdate) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(enabled = false) {},
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CineVaultMorphLoader(size = 58.dp)
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "Checking AniKuroi updates...",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-            } else {
+            }
+        } else {
+            val updateInfo = viewModel.availableUpdateInfo
+            if (updateInfo != null && updateInfo.isForceUpdate) {
+                // Mandatory updates cover every tab, including Downloads and Music.
+                ForceUpdateFullScreen(
+                    updateInfo = updateInfo,
+                    isDownloading = viewModel.isDownloadingUpdate,
+                    progress = viewModel.updateDownloadProgress,
+                    statusText = viewModel.updateStatusMessage,
+                    transferLabel = viewModel.updateTransferLabel(),
+                    isDownloadFailed = viewModel.updateDownloadFailed,
+                    onUpdateClick = {
+                        viewModel.downloadAndInstallUpdate(context, updateInfo.downloadUrl)
+                    },
+                    onCancelClick = {
+                        viewModel.cancelUpdateDownload()
+                    }
+                )
+            } else if (updateInfo != null) {
                 AppUpdateDialog(
                     updateInfo = updateInfo,
                     isDownloading = viewModel.isDownloadingUpdate,
