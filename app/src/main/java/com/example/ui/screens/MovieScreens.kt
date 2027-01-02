@@ -3812,6 +3812,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val playInfo = viewModel.playInfo ?: return
     val subject = viewModel.selectedSubject ?: return
     val context = LocalContext.current
+    // Per-media player-session ledger. Episodes never enter this movie-only controller.
+    val movieAdHandled = remember(entry.id) { mutableSetOf<String>() }
+    var movieAdShowing by remember(entry.id) { mutableStateOf(false) }
 
     val selectedStream = viewModel.selectedStream
     val rawUrl = selectedStream?.url ?: ""
@@ -4466,7 +4469,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             if (sameEpisode && restoreSpeed != 1f) {
                 exoPlayer.setPlaybackSpeed(restoreSpeed)
             }
-            if (!sameEpisode) exoPlayer.playWhenReady = viewModel.isPlaying
+            if (!sameEpisode) {
+                // Hold a movie at the opening frame until its one pre-roll attempt has
+                // completed (or failed open). Episode startup is unchanged.
+                exoPlayer.playWhenReady = if (!subject.isTvShow && !movieAdHandled.contains("PRE_ROLL")) {
+                    false
+                } else {
+                    viewModel.isPlaying
+                }
+            }
 
             // Remember what a scrubbing preview would need. No player or decoder is
             // created here; that happens only if the user opens the seek preview.
@@ -4682,6 +4693,96 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 .setPreferredAudioLanguage(playerAudioLanguageCode(viewModel)).build()
+        }
+    }
+
+    // Movie-only pre-roll: wait for a valid duration/READY state, pause at the exact
+    // current position, and resume the same media position regardless of ad outcome.
+    LaunchedEffect(exoPlayer, entry.id, subject.isTvShow, viewModel.isPlaying) {
+        if (subject.isTvShow || !viewModel.isPlaying || movieAdHandled.contains("PRE_ROLL")) {
+            return@LaunchedEffect
+        }
+        while (exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY &&
+            exoPlayer.playbackState != androidx.media3.common.Player.STATE_ENDED) {
+            delay(100)
+        }
+        if (exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY ||
+            movieAdHandled.contains("PRE_ROLL")) return@LaunchedEffect
+
+        val durationAtStart = exoPlayer.duration
+        movieAdHandled.add("PRE_ROLL")
+        if (durationAtStart <= 0L) {
+            // Unknown duration: skip ads rather than interrupting playback.
+            exoPlayer.playWhenReady = viewModel.isPlaying
+            return@LaunchedEffect
+        }
+
+        val savedPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val shouldResume = viewModel.isPlaying
+        val activity = context as? android.app.Activity
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            exoPlayer.playWhenReady = shouldResume
+            return@LaunchedEffect
+        }
+        movieAdShowing = true
+        exoPlayer.pause()
+        try {
+            com.example.ads.UnityMovieAds.showPreRoll(activity)
+        } catch (t: Throwable) {
+            android.util.Log.w("PlayerScreen", "Movie pre-roll failed open", t)
+        } finally {
+            if (exoPlayer.currentMediaItem?.mediaId == entry.id) {
+                exoPlayer.seekTo(savedPosition)
+                exoPlayer.playWhenReady = shouldResume
+            }
+            movieAdShowing = false
+        }
+    }
+
+    // Movie mid-rolls: if a seek jumps across multiple thresholds, mark earlier
+    // thresholds as skipped and show only the highest currently crossed slot.
+    // The episode path below remains exactly as it was.
+    LaunchedEffect(exoPlayer, entry.id, subject.isTvShow, viewModel.isPlaying) {
+        if (subject.isTvShow) return@LaunchedEffect
+        while (true) {
+            delay(500)
+            if (!viewModel.isPlaying || movieAdShowing ||
+                exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY) continue
+            val duration = exoPlayer.duration
+            if (duration <= 0L) continue
+
+            val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val fraction = position.toDouble() / duration.toDouble()
+            val targetSlot = when {
+                fraction >= 0.75 && !movieAdHandled.contains("MID_75") -> "MID_75"
+                fraction >= 0.50 && !movieAdHandled.contains("MID_50") -> "MID_50"
+                fraction >= 0.25 && !movieAdHandled.contains("MID_25") -> "MID_25"
+                else -> null
+            } ?: continue
+
+            // Mark every earlier crossed slot as handled, but fire only targetSlot.
+            if (fraction >= 0.25) movieAdHandled.add("MID_25")
+            if (fraction >= 0.50) movieAdHandled.add("MID_50")
+            if (fraction >= 0.75) movieAdHandled.add("MID_75")
+
+            val savedPosition = position
+            val shouldResume = exoPlayer.playWhenReady
+            val activity = context as? android.app.Activity
+            if (activity == null || activity.isFinishing || activity.isDestroyed) continue
+
+            movieAdShowing = true
+            exoPlayer.pause()
+            try {
+                com.example.ads.UnityMovieAds.showMidRoll(activity)
+            } catch (t: Throwable) {
+                android.util.Log.w("PlayerScreen", "Movie $targetSlot failed open", t)
+            } finally {
+                if (exoPlayer.currentMediaItem?.mediaId == entry.id) {
+                    exoPlayer.seekTo(savedPosition)
+                    exoPlayer.playWhenReady = shouldResume
+                }
+                movieAdShowing = false
+            }
         }
     }
 
