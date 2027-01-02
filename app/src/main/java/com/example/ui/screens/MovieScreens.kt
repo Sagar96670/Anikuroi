@@ -4490,9 +4490,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Play/Pause sync
-    LaunchedEffect(exoPlayer, viewModel.isPlaying) {
-        if (viewModel.isPlaying != exoPlayer.playWhenReady) {
+    // Play/Pause sync. An active full-screen ad owns playback: never let a
+    // Compose/ViewModel state update restart the movie underneath the ad.
+    LaunchedEffect(exoPlayer, viewModel.isPlaying, movieAdShowing) {
+        if (movieAdShowing) {
+            if (exoPlayer.playWhenReady) exoPlayer.pause()
+        } else if (viewModel.isPlaying != exoPlayer.playWhenReady) {
             exoPlayer.playWhenReady = viewModel.isPlaying
         }
     }
