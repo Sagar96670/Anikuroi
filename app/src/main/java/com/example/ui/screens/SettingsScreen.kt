@@ -1263,7 +1263,7 @@ private fun SettingsAboutPage(
         verticalAlignment = Alignment.CenterVertically
     ) {
         androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_popup_logo),
+            painter = androidx.compose.ui.res.painterResource(R.drawable.anikuroi_logo),
             contentDescription = "AniKuroi",
             modifier = Modifier
                 .size(56.dp)
