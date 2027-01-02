@@ -4698,10 +4698,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     // Movie-only pre-roll: wait for a valid duration/READY state, pause at the exact
     // current position, and resume the same media position regardless of ad outcome.
-    LaunchedEffect(exoPlayer, entry.id, subject.isTvShow, viewModel.isPlaying) {
-        if (subject.isTvShow || !viewModel.isPlaying || movieAdHandled.contains("PRE_ROLL")) {
-            return@LaunchedEffect
-        }
+    LaunchedEffect(exoPlayer, entry.id, subject.isTvShow) {
+        if (subject.isTvShow || movieAdHandled.contains("PRE_ROLL")) return@LaunchedEffect
+        while (!viewModel.isPlaying) delay(100)
         while (exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY &&
             exoPlayer.playbackState != androidx.media3.common.Player.STATE_ENDED) {
             delay(100)
@@ -4742,11 +4741,11 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     // Movie mid-rolls: if a seek jumps across multiple thresholds, mark earlier
     // thresholds as skipped and show only the highest currently crossed slot.
     // The episode path below remains exactly as it was.
-    LaunchedEffect(exoPlayer, entry.id, subject.isTvShow, viewModel.isPlaying) {
+    LaunchedEffect(exoPlayer, entry.id, subject.isTvShow) {
         if (subject.isTvShow) return@LaunchedEffect
         while (true) {
             delay(500)
-            if (!viewModel.isPlaying || movieAdShowing ||
+            if (!exoPlayer.playWhenReady || movieAdShowing ||
                 exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY) continue
             val duration = exoPlayer.duration
             if (duration <= 0L) continue
