@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
         com.example.data.preferences.HomeLayoutPreferences.initialize(applicationContext)
         com.example.notifications.CineVaultNotifications.initialize(applicationContext)
         com.example.seasonal.SeasonalFeatureController.initialize(applicationContext)
+        com.example.ads.UnityMovieAds.initialize(applicationContext)
         
         try {
             com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)
