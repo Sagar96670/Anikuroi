@@ -3,6 +3,8 @@ package com.example.ui.components
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas as NativeCanvas
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Path
 import android.os.Build
@@ -10,9 +12,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -116,6 +117,9 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
     val elapsed = remember { mutableLongStateOf(0L) }
     val logoScale = remember { Animatable(0.72f) }
     val logoAlpha = remember { Animatable(0f) }
+    // Remove the old dark circular matte from the supplied raster mark at runtime.
+    // Flood-fill only background pixels connected to the image edges, preserving
+    // dark details inside the logo (such as its eyes).
 
     LaunchedEffect(Unit) {
         logoAlpha.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
@@ -165,18 +169,18 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
             contentAlignment = Alignment.Center,
         ) {
             val centerSize = minOf(maxWidth, maxHeight) * 0.6325f
+            val logoBitmap = remember(context) { loadLogoWithoutBackground(context) }
             androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.anikuroi_logo),
+                bitmap = logoBitmap.asImageBitmap(),
                 contentDescription = "AniKuroi",
                 modifier = Modifier
                     .size(centerSize * 1.08f)
-                    .clip(CircleShape)
                     .graphicsLayer {
                         scaleX = logoScale.value
                         scaleY = logoScale.value
                         alpha = logoAlpha.value
                     },
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
             )
             if (icons != null) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -189,6 +193,62 @@ private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
             }
         }
     }
+}
+
+/**
+ * Makes the legacy black/charcoal matte transparent without erasing dark artwork
+ * enclosed by the logo. Only low-chroma dark pixels connected to the bitmap edge
+ * are treated as background.
+ */
+private fun loadLogoWithoutBackground(context: Context): Bitmap {
+    val source = BitmapFactory.decodeResource(context.resources, R.drawable.anikuroi_logo)
+        ?: error("AniKuroi logo resource could not be decoded")
+    val bitmap = source.copy(Bitmap.Config.ARGB_8888, true)
+    if (source !== bitmap) source.recycle()
+
+    val width = bitmap.width
+    val height = bitmap.height
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    val visited = BooleanArray(pixels.size)
+    val queue = IntArray(pixels.size)
+    var head = 0
+    var tail = 0
+
+    fun enqueue(index: Int) {
+        if (index < 0 || index >= pixels.size || visited[index]) return
+        val color = pixels[index]
+        val red = android.graphics.Color.red(color)
+        val green = android.graphics.Color.green(color)
+        val blue = android.graphics.Color.blue(color)
+        val darkest = minOf(red, green, blue)
+        val brightest = maxOf(red, green, blue)
+        if (brightest > 112 || brightest - darkest > 58) return
+        visited[index] = true
+        queue[tail++] = index
+    }
+
+    for (x in 0 until width) {
+        enqueue(x)
+        enqueue((height - 1) * width + x)
+    }
+    for (y in 0 until height) {
+        enqueue(y * width)
+        enqueue(y * width + width - 1)
+    }
+
+    while (head < tail) {
+        val index = queue[head++]
+        pixels[index] = android.graphics.Color.TRANSPARENT
+        val x = index % width
+        if (x > 0) enqueue(index - 1)
+        if (x < width - 1) enqueue(index + 1)
+        if (index >= width) enqueue(index - width)
+        if (index < pixels.size - width) enqueue(index + width)
+    }
+
+    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    return bitmap
 }
 
 private fun animationsEnabled(context: Context): Boolean =
