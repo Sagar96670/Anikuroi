@@ -29,7 +29,6 @@ object UnityMovieAds {
     const val REWARDED_PLACEMENT = "BP_Rewarded_Android"
     const val INTERSTITIAL_PLACEMENT = "BP_Interstitial_Android"
     private const val LOAD_TIMEOUT_MS = 10_000L
-    private const val SHOW_TIMEOUT_MS = 45_000L
 
     @Volatile private var initStarted = false
 
@@ -100,47 +99,43 @@ object UnityMovieAds {
     }
 
     private suspend fun showRewarded(activity: Activity, ad: RewardedAd): Boolean =
-        withTimeoutOrNull(SHOW_TIMEOUT_MS) {
-            suspendCancellableCoroutine { continuation ->
-                try {
-                    ad.show(activity, ShowConfiguration.Builder().build(), object : RewardedShowListener {
-                        override fun onStarted(unityAd: RewardedAd) {}
-                        override fun onClicked(unityAd: RewardedAd) {}
-                        override fun onCompleted(unityAd: RewardedAd, state: ShowFinishState) {
-                            if (continuation.isActive) continuation.resume(true)
-                        }
-                        override fun onFailed(unityAd: RewardedAd, error: UnityAdsError) {
-                            Log.w(TAG, "Rewarded show failed: ${error.message}")
-                            if (continuation.isActive) continuation.resume(false)
-                        }
-                        override fun onRewarded(unityAd: RewardedAd) {}
-                    })
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Rewarded show exception", t)
-                    if (continuation.isActive) continuation.resume(false)
-                }
+        suspendCancellableCoroutine { continuation ->
+            try {
+                ad.show(activity, ShowConfiguration.Builder().build(), object : RewardedShowListener {
+                    override fun onStarted(unityAd: RewardedAd) {}
+                    override fun onClicked(unityAd: RewardedAd) {}
+                    override fun onCompleted(unityAd: RewardedAd, state: ShowFinishState) {
+                        if (continuation.isActive) continuation.resume(true)
+                    }
+                    override fun onFailed(unityAd: RewardedAd, error: UnityAdsError) {
+                        Log.w(TAG, "Rewarded show failed: ${error.message}")
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                    override fun onRewarded(unityAd: RewardedAd) {}
+                })
+            } catch (t: Throwable) {
+                Log.w(TAG, "Rewarded show exception", t)
+                if (continuation.isActive) continuation.resume(false)
             }
-        } ?: false
+        }
 
     private suspend fun showInterstitial(activity: Activity, ad: InterstitialAd): Boolean =
-        withTimeoutOrNull(SHOW_TIMEOUT_MS) {
-            suspendCancellableCoroutine { continuation ->
-                try {
-                    ad.show(activity, ShowConfiguration.Builder().build(), object : InterstitialShowListener {
-                        override fun onStarted(unityAd: InterstitialAd) {}
-                        override fun onClicked(unityAd: InterstitialAd) {}
-                        override fun onCompleted(unityAd: InterstitialAd, state: ShowFinishState) {
-                            if (continuation.isActive) continuation.resume(true)
-                        }
-                        override fun onFailed(unityAd: InterstitialAd, error: UnityAdsError) {
-                            Log.w(TAG, "Interstitial show failed: ${error.message}")
-                            if (continuation.isActive) continuation.resume(false)
-                        }
-                    })
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Interstitial show exception", t)
-                    if (continuation.isActive) continuation.resume(false)
-                }
+        suspendCancellableCoroutine { continuation ->
+            try {
+                ad.show(activity, ShowConfiguration.Builder().build(), object : InterstitialShowListener {
+                    override fun onStarted(unityAd: InterstitialAd) {}
+                    override fun onClicked(unityAd: InterstitialAd) {}
+                    override fun onCompleted(unityAd: InterstitialAd, state: ShowFinishState) {
+                        if (continuation.isActive) continuation.resume(true)
+                    }
+                    override fun onFailed(unityAd: InterstitialAd, error: UnityAdsError) {
+                        Log.w(TAG, "Interstitial show failed: ${error.message}")
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                })
+            } catch (t: Throwable) {
+                Log.w(TAG, "Interstitial show exception", t)
+                if (continuation.isActive) continuation.resume(false)
             }
-        } ?: false
+        }
 }
