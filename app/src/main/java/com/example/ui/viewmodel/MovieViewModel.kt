@@ -785,13 +785,82 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates(isManualCheck: Boolean = false, onComplete: ((Boolean, String) -> Unit)? = null) {
-        // This fork must never query the original CineVault/GitLab update service.
-        // Keep the settings callback harmless, but do not surface remote update prompts.
-        viewModelScope.launch(Dispatchers.Main) {
-            availableUpdateInfo = null
-            if (isManualCheck) {
+        if (isCheckingUpdate) return
+        isCheckingUpdate = true
+
+        viewModelScope.launch(Dispatchers.IO) {
+            var hasUpdate = false
+            var resultMessage = "AniKuroi is up to date."
+            var discoveredUpdate: AppUpdateInfo? = null
+
+            try {
+                // Only read update metadata from this AniKuroi repository.
+                // Never contact the upstream CineVault/GitLab update service.
+                val metadataUrl = "https://raw.githubusercontent.com/Sagar96670/Anikuroi/main/version.json"
+                val client = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                    .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+                val request = okhttp3.Request.Builder()
+                    .url(metadataUrl)
+                    .header("Cache-Control", "no-cache")
+                    .header("Pragma", "no-cache")
+                    .header("User-Agent", "AniKuroi-Android-Updater")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw java.io.IOException("Update check failed: HTTP ${response.code}")
+                    }
+                    val body = response.body?.string().orEmpty()
+                    if (body.isBlank()) throw java.io.IOException("Empty update metadata")
+                    val metadata = org.json.JSONObject(body)
+                    val latestVersionCode = metadata.optInt("versionCode", -1)
+                    val latestVersionName = metadata.optString("versionName").trim()
+                    val changelog = metadata.optString("changelog").trim()
+                    val downloadUrl = metadata.optString("downloadUrl").trim()
+
+                    if (latestVersionCode < 1 || latestVersionName.isBlank()) {
+                        throw java.io.IOException("Invalid AniKuroi version metadata")
+                    }
+
+                    val parsedDownload = runCatching { java.net.URI(downloadUrl) }.getOrNull()
+                    val validDownloadUrl = parsedDownload != null &&
+                        parsedDownload.scheme.equals("https", ignoreCase = true) &&
+                        parsedDownload.host.equals("github.com", ignoreCase = true) &&
+                        parsedDownload.path.startsWith("/Sagar96670/Anikuroi/releases/") &&
+                        parsedDownload.path.endsWith("/AniKuroi.apk")
+
+                    if (!validDownloadUrl) {
+                        throw java.io.IOException("Update APK must come from the AniKuroi GitHub releases")
+                    }
+
+                    if (latestVersionCode > com.example.BuildConfig.VERSION_CODE) {
+                        discoveredUpdate = AppUpdateInfo(
+                            latestVersionName = latestVersionName,
+                            latestVersionCode = latestVersionCode,
+                            changelog = changelog,
+                            downloadUrl = downloadUrl,
+                            // Every newer AniKuroi release is mandatory, as requested.
+                            isForceUpdate = true
+                        )
+                        hasUpdate = true
+                        resultMessage = "AniKuroi v$latestVersionName is available."
+                    }
+                }
+            } catch (error: Exception) {
+                resultMessage = if (error.message.isNullOrBlank()) {
+                    "Could not check for updates. Please try again."
+                } else {
+                    error.message ?: "Could not check for updates."
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                availableUpdateInfo = discoveredUpdate
                 isCheckingUpdate = false
-                onComplete?.invoke(false, "AniKuroi updates are not available from the original app server.")
+                if (isManualCheck) onComplete?.invoke(hasUpdate, resultMessage)
             }
         }
     }
